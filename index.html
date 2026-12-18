@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SQL 执行与索引引擎 · 数据库实验室</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <header class="global-banner">
+    <div class="banner-left">
+      <button id="roadmap-toggle-btn" class="roadmap-toggle-btn" type="button" aria-label="展开或收起学习路线">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <path d="M3 6h18M3 12h18M3 18h18"/>
+        </svg>
+      </button>
+      <a href="#sql-exec/pipeline" class="lab-brand">
+        <span class="terminal-badge" aria-hidden="true">DB</span>
+        <span class="lab-brand-name">数据库实验室</span>
+        <span class="lab-edition-pill">INNODB X-RAY</span>
+      </a>
+    </div>
+
+    <div class="banner-right">
+      <button id="cmd-open-btn" class="banner-btn" type="button" title="全局检索 8 章 16 个核心实验 (Ctrl+K)">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/>
+        </svg>
+        <span class="hide-sm">搜索实验</span>
+        <kbd class="banner-kbd hide-sm">Ctrl K</kbd>
+      </button>
+
+      <span class="cpp-std-pill mono">SQL / InnoDB</span>
+
+      <button id="audio-toggle-btn" class="banner-btn" type="button" title="切换声学反馈">
+        <span id="audio-icon">🔊</span>
+        <span id="audio-text" class="hide-sm">音效</span>
+      </button>
+
+      <button id="theme-toggle-btn" class="banner-btn" type="button" title="切换浅色草稿实验室 / 深色黑曜石模式">
+        <span id="theme-icon">🌙</span>
+        <span id="theme-text" class="hide-sm">深色</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="workspace-shell">
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <aside id="roadmap-sidebar" class="roadmap-sidebar" aria-label="学习路线">
+      <div class="roadmap-head">
+        <div class="roadmap-title-row">
+          <span class="roadmap-heading">学习路线</span>
+          <span id="mastery-counter" class="mastery-counter mono">0 / 16 实验</span>
+        </div>
+        <div class="roadmap-progress-track">
+          <div id="mastery-bar-fill" class="roadmap-progress-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <nav id="roadmap-nav" class="roadmap-nav"></nav>
+
+      <div class="roadmap-foot">
+        <span><kbd>Space</kbd> 播放/暂停</span>
+        <span><kbd>←</kbd><kbd>→</kbd> 单步</span>
+      </div>
+    </aside>
+
+    <main id="lab-main" class="lab-main" tabindex="-1"></main>
+  </div>
+
+  <div id="cmd-modal" class="cmd-modal" hidden>
+    <div id="cmd-backdrop" class="cmd-backdrop"></div>
+    <div class="cmd-dialog" role="dialog" aria-modal="true" aria-label="实验快速跳转">
+      <div class="cmd-search-bar">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/>
+        </svg>
+        <input id="cmd-input" type="text" placeholder="搜索数据库实验（如：B+树、最左前缀、WAL、MVCC、临键锁、死锁、LRU）..." autocomplete="off" />
+        <kbd>ESC</kbd>
+      </div>
+      <div id="cmd-list" class="cmd-list"></div>
+    </div>
+  </div>
+
+  <div id="toast-area" class="toast-area" aria-live="polite"></div>
+  <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
+  <div id="companion-root"></div>
+
+  <script src="js/core.js"></script>
+  <script src="js/chapters-meta.js"></script>
+  <script src="js/labs-a.js"></script>
+  <script src="js/labs-b.js"></script>
+  <script src="js/companion.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
