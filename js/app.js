@@ -10,6 +10,7 @@
   var state = {
     chapterId: "",
     sublabId: "",
+    homeCleanup: null,
     mastered: loadMastered(),
     cmdSelectedIdx: 0,
     cmdFiltered: []
@@ -176,6 +177,16 @@
 
     var main = document.getElementById("lab-main");
     if (!main) return;
+    if (state.homeCleanup && typeof state.homeCleanup.destroy === "function") {
+      state.homeCleanup.destroy();
+      state.homeCleanup = null;
+    }
+
+    if (routeKey === "home/keywords" && typeof DSL.renderKeywordHome === "function") {
+      state.homeCleanup = DSL.renderKeywordHome(main);
+      DSL.emit("routeChange", { routeKey: routeKey, chapter: ch, sublab: sl, chapterChanged: chapterChanged });
+      return;
+    }
 
     var tabsHtml = ch.sublabs.map(function (item) {
       var k = ch.id + "/" + item.id;
@@ -354,7 +365,7 @@
   }
 
   function resolveHash() {
-    var raw = (global.location.hash || "").replace(/^#/, "").trim() || "select-basic/where-filter";
+    var raw = (global.location.hash || "").replace(/^#/, "").trim() || "home/keywords";
     var parts = raw.split("/");
     var ch = DSL.CHAPTERS.find(function (c) { return c.id === parts[0]; }) || DSL.CHAPTERS[0];
     var sl = ch.sublabs.find(function (s) { return s.id === parts[1]; }) || ch.sublabs[0];

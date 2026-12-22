@@ -2408,3 +2408,157 @@ svg [data-flip-id] {
 }
 
 .sql-note strong { color: var(--text-main); }
+
+/* ==========================================================================
+   7. Minimal Homepage — Interactive MySQL Keyword Playground
+   ========================================================================== */
+.kw-home {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.kw-hero {
+  background: var(--bg-hero);
+  border: 1px solid var(--lavender-border);
+  border-radius: var(--r-lg);
+  padding: 20px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.kw-hero h1 {
+  margin: 0 0 4px;
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+
+.kw-hero p {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text-sec);
+}
+
+.kw-chip-wall {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kw-chip {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 800;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text-main);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.kw-chip:hover {
+  transform: translateY(-2px);
+  border-color: var(--lavender);
+}
+
+.kw-chip .kw-zh {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.72;
+}
+
+.kw-chip.k-ins { border-color: rgba(5, 150, 105, 0.45); }
+.kw-chip.k-del { border-color: rgba(225, 29, 72, 0.45); }
+.kw-chip.k-upd { border-color: rgba(109, 92, 231, 0.45); }
+.kw-chip.k-sel { border-color: rgba(132, 204, 22, 0.65); }
+
+.kw-chip.active {
+  background: #171A26;
+  border-color: #BEF264;
+  color: #BEF264;
+  transform: translateY(-2px) scale(1.03);
+  box-shadow: 0 8px 18px -6px rgba(109, 92, 231, 0.42);
+}
+
+.kw-chip.active .kw-zh { color: #E2E8F0; opacity: 1; }
+
+.kw-stage-card {
+  background: var(--bg-card);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  padding: 16px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kw-explain-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.kw-explain-word {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 900;
+  color: var(--lavender);
+}
+
+.kw-explain-zh {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.kw-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.kw-quick-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.kw-quick-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--lavender);
+  box-shadow: var(--shadow-hover);
+}
+
+.kw-quick-card strong { font-size: 15px; }
+.kw-quick-card span { font-size: 11.5px; color: var(--text-muted); font-family: var(--font-mono); }
+
+@keyframes kwPopRow {
+  0% { opacity: 0; transform: translateX(-10px) scale(0.98); }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+.sql-table tbody tr {
+  animation: kwPopRow 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
