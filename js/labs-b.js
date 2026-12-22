@@ -1,603 +1,696 @@
+/* ═══════════════════════════════════════════════════════════════
+   MySQL 语句实战实验室 — Labs Module B (Ch 05 - 08)
+   Functions, Window Functions, EXPLAIN Index & Transactions
+   ═══════════════════════════════════════════════════════════════ */
 (function (global) {
   "use strict";
-
   var DSL = global.DSL;
-  var SVG = DSL.SVG;
-  var esc = DSL.esc;
+  var SqlUI = DSL.SqlUI;
 
-  function renderChipsRow(canvas, items, banner) {
-    var wrap = document.createElement("div");
-    wrap.style.cssText = "width:100%;display:flex;flex-direction:column;align-items:center;gap:14px;";
-    if (banner) {
-      var bn = document.createElement("div");
-      bn.style.cssText = "font-size:12.5px;font-weight:700;padding:5px 12px;border-radius:8px;background:var(--bg-subtle);";
-      bn.innerHTML = banner;
-      wrap.appendChild(bn);
-    }
-    var strip = document.createElement("div");
-    strip.className = "arr-strip";
-    items.forEach(function (it) {
-      var slot = document.createElement("div");
-      slot.className = "arr-slot";
-      var box = document.createElement("div");
-      box.className = "slot-box " + (it.tone || "");
-      box.style.cssText = "min-width:74px;width:auto;padding:0 10px;height:46px;font-size:12.5px;";
-      if (it.flipId) {
-        box.setAttribute("data-flip-id", it.flipId);
-        box.setAttribute("data-ghost-label", it.ghost || it.label);
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 5-1: 字符串、日期与 NULL 函数 (builtin-fn/str-date)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["builtin-fn/str-date"] = function (mount, sublab) {
+    var player = new DSL.Player({
+      sublab: sublab,
+      mount: mount,
+      setupToolbar: function (bar, pl) {
+        bar.appendChild(SqlUI.btn("▶ 执行列函数转换", "run", function () { pl.setSteps(buildSteps(), true); }));
+      },
+      renderCanvas: function (st, step, pl) {
+        pl.elCanvas.innerHTML = '<div class="sql-stage">' +
+          SqlUI.table({ title: st.title, tag: st.tag, tagKind: st.done ? "ok" : "", wrapClass: st.done ? "is-result" : "", cols: st.cols, rows: st.rows }) +
+          SqlUI.cli(st.cmd, st.cli) + '</div>';
       }
-      box.textContent = it.label;
-      slot.appendChild(box);
-      if (it.sub) {
-        var sub = document.createElement("div");
-        sub.className = "slot-idx";
-        sub.textContent = it.sub;
-        slot.appendChild(sub);
-      }
-      strip.appendChild(slot);
     });
-    wrap.appendChild(strip);
-    canvas.innerHTML = "";
-    canvas.appendChild(wrap);
-  }
 
-  // ===========================================================================
-  // 05-1: mvcc/readview
-  // ===========================================================================
-  DSL.LABS["mvcc/readview"] = function (mount, sublab) {
-    function buildReadView(mIds) {
-      // Version chain: latest(trx=12, val=300) -> mid(trx=11, val=200) -> old(trx=8, val=100)
-      var chain = [
-        { trx: 12, val: 300 },
-        { trx: 11, val: 200 },
-        { trx: 8, val: 100 }
+    function buildSteps() {
+      return [
+        {
+          line: 1, skelLine: 1,
+          title: "1. 原始数据：存在 NULL 手机号与完整时间戳",
+          detail: "注意李敏的 phone 为 NULL，created_at 精确到日期日；直接 CONCAT(NULL) 会整串变 NULL。",
+          vars: { fn: "原始值" },
+          state: {
+            title: "students 原始列", tag: "转换前",
+            cols: [{ key: "name", label: "name" }, { key: "dept", label: "dept" }, { key: "phone", label: "phone" }, { key: "created_at", label: "created_at" }],
+            rows: [
+              { cells: { name: "张伟", dept: "后端", phone: "13800001111", created_at: "2025-03-14" } },
+              { cells: { name: "李敏", dept: "前端", phone: null, created_at: "2025-04-02" } }
+            ],
+            cmd: "SELECT name, dept, phone, created_at FROM students;",
+            cli: [{ kind: "dim", text: "李敏的 phone 为 NULL，需用 COALESCE 兜底" }]
+          }
+        },
+        {
+          line: 2, skelLine: 1,
+          title: "2. CONCAT 拼接 display_name 列",
+          detail: "把 name 与 dept 拼成易读格式 `张伟 (后端)`，后端不必再写字符串拼接代码。",
+          vars: { fn: "CONCAT()" },
+          state: {
+            title: "执行 CONCAT(name, ' (', dept, ')')", tag: "字符串拼接",
+            cols: [{ key: "display", label: "display_name", cls: "col-idx" }, { key: "phone", label: "phone" }, { key: "created_at", label: "created_at" }],
+            rows: [
+              { cells: { display: "张伟 (后端)", phone: "13800001111", created_at: "2025-03-14" }, cellCls: { display: "cell-hl" } },
+              { cells: { display: "李敏 (前端)", phone: null, created_at: "2025-04-02" }, cellCls: { display: "cell-hl" } }
+            ],
+            cmd: "CONCAT(name, ' (', dept, ')') AS display_name",
+            cli: [{ kind: "ok", text: "✓ 2 个单元格已完成拼接" }]
+          }
+        },
+        {
+          line: 4, skelLine: 3,
+          title: "3. COALESCE 兜底 NULL + DATE_FORMAT 提取年月",
+          detail: "李敏的 NULL 手机号安全转为 `'未绑定'`，日期格式统一截为 `2025-03` / `2025-04`。",
+          vars: { fn: "COALESCE + DATE_FORMAT" },
+          telemetry: { alert: false, text: "✓ 全部列清洗完成，零 NULL 脏值！" },
+          state: {
+            done: true, title: "最终清洗结果表", tag: "2 rows in set",
+            cols: [{ key: "display", label: "display_name" }, { key: "safe_phone", label: "safe_phone", cls: "col-idx" }, { key: "join_month", label: "join_month", cls: "col-idx" }],
+            rows: [
+              { cls: "row-match", cells: { display: "张伟 (后端)", safe_phone: "13800001111", join_month: "2025-03" } },
+              { cls: "row-match", cells: { display: "李敏 (前端)", safe_phone: "未绑定", join_month: "2025-04" }, badge: { col: "safe_phone", kind: "ok", text: "兜底" } }
+            ],
+            cmd: "SELECT CONCAT(name,' (',dept,')'), COALESCE(phone,'未绑定'), DATE_FORMAT(created_at,'%Y-%m') FROM students;",
+            cli: [{ kind: "ok", text: "2 rows in set (0.00 sec)" }]
+          }
+        }
       ];
-      var rv = { creator: 10, min: 10, max: 13, m_ids: mIds };
-      var steps = [{
-        line: 1, skelLine: 1,
-        title: "事务 10 生成快照 ReadView { min=10, max=13, 活跃列表 m_ids=[" + mIds.join(",") + "] }",
-        detail: "顺着 roll_ptr 从最新版本链头往下逐一检验可见性！",
-        vars: { creator: 10, min: 10, max: 13, m_ids: "[" + mIds.join(",") + "]" },
-        state: { chain: chain, cursor: -1, hit: -1, rv: rv }
-      }];
+    }
 
-      for (var i = 0; i < chain.length; i++) {
-        var v = chain[i];
-        var visible = false;
-        var line = 6;
-        var reason = "";
-        if (v.trx === rv.creator) { visible = true; line = 2; reason = "等于自己 creator_trx_id"; }
-        else if (v.trx < rv.min) { visible = true; line = 3; reason = "小于 min_trx_id (快照前早已提交)"; }
-        else if (v.trx >= rv.max) { visible = false; line = 4; reason = "大于等于 max_trx_id (快照后才开启)"; }
-        else if (mIds.indexOf(v.trx) >= 0) { visible = false; line = 5; reason = "仍在活跃列表 m_ids=[" + mIds.join(",") + "] 中未提交"; }
-        else { visible = true; line = 6; reason = "落在 [10, 13) 且不在 m_ids 中 → 快照前已提交！"; }
+    player.setSteps(buildSteps());
+    return player;
+  };
 
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 5-2: CASE WHEN 条件分档 (builtin-fn/case-when)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["builtin-fn/case-when"] = function (mount, sublab) {
+    var player = new DSL.Player({
+      sublab: sublab,
+      mount: mount,
+      setupToolbar: function (bar, pl) {
+        bar.appendChild(SqlUI.btn("▶ 逐行匹配分档", "run", function () { pl.setSteps(buildSteps(), true); }));
+      },
+      renderCanvas: function (st, step, pl) {
+        pl.elCanvas.innerHTML = '<div class="sql-stage">' +
+          SqlUI.table({
+            title: "CASE WHEN 动态生成 grade 等级列", tag: st.tag, tagKind: st.done ? "ok" : "", wrapClass: st.done ? "is-result" : "",
+            cols: [{ key: "name", label: "name" }, { key: "score", label: "score" }, { key: "hit", label: "命中分支" }, { key: "grade", label: "grade", cls: "col-idx" }],
+            rows: st.rows
+          }) + SqlUI.cli(st.cmd, st.cli) + '</div>';
+      }
+    });
+
+    function buildSteps() {
+      return [
+        {
+          line: 3, skelLine: 1,
+          title: "1. 匹配 WHEN score >= 90 → 'A 优秀'",
+          detail: "王浩(95)、张琳(92) 命中第一条分支后立刻短路返回 'A 优秀'，不再往下判断。",
+          vars: { rule: ">= 90", hits: 2 },
+          state: {
+            tag: "分支 1 命中",
+            rows: [
+              { cls: "row-match", cells: { name: "王浩", score: 95, hit: "WHEN >=90", grade: "A 优秀" } },
+              { cls: "row-match", cells: { name: "张琳", score: 92, hit: "WHEN >=90", grade: "A 优秀" } },
+              { cells: { name: "张伟", score: 88, hit: "待匹配...", grade: "—" } },
+              { cells: { name: "李敏", score: 76, hit: "待匹配...", grade: "—" } },
+              { cells: { name: "赵雷", score: 54, hit: "待匹配...", grade: "—" } }
+            ],
+            cmd: "WHEN score >= 90 THEN 'A 优秀'",
+            cli: [{ kind: "ok", text: "✓ 2 行命中 A 优秀" }]
+          }
+        },
+        {
+          line: 4, skelLine: 1,
+          title: "2. 匹配 WHEN score >= 80 → 'B 良好'",
+          detail: "张伟(88) 不满足 >=90，继续往下命中 >=80 得到 'B 良好'。",
+          vars: { rule: ">= 80", hits: 1 },
+          state: {
+            tag: "分支 2 命中",
+            rows: [
+              { cells: { name: "王浩", score: 95, hit: "WHEN >=90", grade: "A 优秀" } },
+              { cells: { name: "张琳", score: 92, hit: "WHEN >=90", grade: "A 优秀" } },
+              { cls: "row-match", cells: { name: "张伟", score: 88, hit: "WHEN >=80", grade: "B 良好" } },
+              { cells: { name: "李敏", score: 76, hit: "待匹配...", grade: "—" } },
+              { cells: { name: "赵雷", score: 54, hit: "待匹配...", grade: "—" } }
+            ],
+            cmd: "WHEN score >= 80 THEN 'B 良好'",
+            cli: [{ kind: "ok", text: "✓ 张伟 命中 B 良好" }]
+          }
+        },
+        {
+          line: 6, skelLine: 2,
+          title: "3. 匹配 >=60 与 ELSE 兜底生成完整等级表",
+          detail: "李敏(76) 得 'C 及格'，赵雷(54) 落入 ELSE 分支得 'D 需补考'。",
+          vars: { done: "5/5 行" },
+          telemetry: { alert: false, text: "✓ 全部 5 名学生完成动态分档打标！" },
+          state: {
+            done: true, tag: "5 rows in set",
+            rows: [
+              { cls: "row-match", cells: { name: "王浩", score: 95, hit: "WHEN >=90", grade: "A 优秀" } },
+              { cls: "row-match", cells: { name: "张琳", score: 92, hit: "WHEN >=90", grade: "A 优秀" } },
+              { cls: "row-match", cells: { name: "张伟", score: 88, hit: "WHEN >=80", grade: "B 良好" } },
+              { cls: "row-scan", cells: { name: "李敏", score: 76, hit: "WHEN >=60", grade: "C 及格" } },
+              { cls: "row-danger", cells: { name: "赵雷", score: 54, hit: "ELSE", grade: "D 需补考" } }
+            ],
+            cmd: "SELECT name, score, CASE WHEN ... END AS grade FROM students;",
+            cli: [{ kind: "ok", text: "5 rows in set (0.00 sec)" }]
+          }
+        }
+      ];
+    }
+
+    player.setSteps(buildSteps());
+    return player;
+  };
+
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 6-1: ROW_NUMBER / RANK / DENSE_RANK (window-fn/row-rank)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["window-fn/row-rank"] = function (mount, sublab) {
+    var player = new DSL.Player({
+      sublab: sublab,
+      mount: mount,
+      setupToolbar: function (bar, pl) {
+        bar.appendChild(SqlUI.btn("▶ 对比三种并列排名函数", "run", function () { pl.setSteps(buildSteps(), true); }));
+      },
+      renderCanvas: function (st, step, pl) {
+        pl.elCanvas.innerHTML = '<div class="sql-stage">' +
+          SqlUI.table({
+            title: "同分数据 [95, 88, 88, 80] 窗口排位对比", tag: st.tag, tagKind: "ok", wrapClass: "is-result",
+            cols: [
+              { key: "name", label: "name" },
+              { key: "score", label: "score" },
+              { key: "rn", label: "ROW_NUMBER()", cls: st.col === "rn" ? "col-idx" : "" },
+              { key: "rnk", label: "RANK()", cls: st.col === "rnk" ? "col-idx" : "" },
+              { key: "drnk", label: "DENSE_RANK()", cls: st.col === "drnk" ? "col-idx" : "" }
+            ],
+            rows: st.rows
+          }) + SqlUI.cli(st.cmd, st.cli) + '</div>';
+      }
+    });
+
+    function buildSteps() {
+      return [
+        {
+          line: 2, skelLine: 1,
+          title: "1. ROW_NUMBER()：绝对唯一连续编号 1, 2, 3, 4",
+          detail: "即使张伟和陈雪都是 88 分，ROW_NUMBER 也强行编成 2 和 3，适合严格分页去重。",
+          vars: { seq: "1, 2, 3, 4" },
+          state: {
+            col: "rn", tag: "ROW_NUMBER()",
+            rows: [
+              { cells: { name: "王浩", score: 95, rn: 1, rnk: "—", drnk: "—" } },
+              { cls: "row-scan", cells: { name: "张伟", score: 88, rn: 2, rnk: "—", drnk: "—" } },
+              { cls: "row-scan", cells: { name: "陈雪", score: 88, rn: 3, rnk: "—", drnk: "—" } },
+              { cells: { name: "李敏", score: 80, rn: 4, rnk: "—", drnk: "—" } }
+            ],
+            cmd: "ROW_NUMBER() OVER (ORDER BY score DESC) AS rn",
+            cli: [{ kind: "dim", text: "同分不并列，强行唯一递增: 1, 2, 3, 4" }]
+          }
+        },
+        {
+          line: 3, skelLine: 1,
+          title: "2. RANK()：并列占用名次，后续跳号 1, 2, 2, 4",
+          detail: "两个 88 分并列第 2 名，于是李敏(80 分) 直接跳过第 3 名变成第 4 名！",
+          vars: { seq: "1, 2, 2, 4" },
+          state: {
+            col: "rnk", tag: "RANK() 跳号",
+            rows: [
+              { cells: { name: "王浩", score: 95, rn: 1, rnk: 1, drnk: "—" } },
+              { cls: "row-match", cells: { name: "张伟", score: 88, rn: 2, rnk: 2, drnk: "—" } },
+              { cls: "row-match", cells: { name: "陈雪", score: 88, rn: 3, rnk: 2, drnk: "—" } },
+              { cls: "row-danger", cells: { name: "李敏", score: 80, rn: 4, rnk: 4, drnk: "—" }, badge: { col: "rnk", kind: "no", text: "跳号!" } }
+            ],
+            cmd: "RANK() OVER (ORDER BY score DESC) AS rnk",
+            cli: [{ kind: "ok", text: "奥运领奖台式并列: 1, 2, 2, 4" }]
+          }
+        },
+        {
+          line: 4, skelLine: 2,
+          title: "3. DENSE_RANK()：并列但不跳号 1, 2, 2, 3",
+          detail: "两个 88 分并列第 2 名，下一个 80 分紧跟为第 3 名，最适合求“前 N 档成绩”。",
+          vars: { seq: "1, 2, 2, 3" },
+          telemetry: { alert: false, text: "✓ 三大排名函数一眼区分：1234 / 1224 / 1223！" },
+          state: {
+            col: "drnk", tag: "DENSE_RANK() 紧凑",
+            rows: [
+              { cls: "row-match", cells: { name: "王浩", score: 95, rn: 1, rnk: 1, drnk: 1 } },
+              { cls: "row-match", cells: { name: "张伟", score: 88, rn: 2, rnk: 2, drnk: 2 } },
+              { cls: "row-match", cells: { name: "陈雪", score: 88, rn: 3, rnk: 2, drnk: 2 } },
+              { cls: "row-match", cells: { name: "李敏", score: 80, rn: 4, rnk: 4, drnk: 3 }, badge: { col: "drnk", kind: "ok", text: "不跳号" } }
+            ],
+            cmd: "SELECT name, score, ROW_NUMBER()..., RANK()..., DENSE_RANK()... FROM students;",
+            cli: [{ kind: "ok", text: "4 rows in set (明细全部保留，零行压缩)" }]
+          }
+        }
+      ];
+    }
+
+    player.setSteps(buildSteps());
+    return player;
+  };
+
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 6-2: SUM() OVER 累计求和与 LAG (window-fn/lag-sum)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["window-fn/lag-sum"] = function (mount, sublab) {
+    var player = new DSL.Player({
+      sublab: sublab,
+      mount: mount,
+      setupToolbar: function (bar, pl) {
+        bar.appendChild(SqlUI.btn("▶ 逐月累加计算", "run", function () { pl.setSteps(buildSteps(), true); }));
+      },
+      renderCanvas: function (st, step, pl) {
+        pl.elCanvas.innerHTML = '<div class="sql-stage">' +
+          SqlUI.table({
+            title: "monthly_sales 月度营收与累计总额", tag: st.tag, tagKind: "ok", wrapClass: "is-result",
+            cols: [
+              { key: "month", label: "month" },
+              { key: "rev", label: "revenue" },
+              { key: "prev", label: "LAG(1)", cls: "col-hl" },
+              { key: "diff", label: "环比 diff" },
+              { key: "run", label: "SUM() OVER 累计", cls: "col-idx" }
+            ],
+            rows: st.rows
+          }) + SqlUI.cli(st.cmd, st.cli) + '</div>';
+      }
+    });
+
+    function buildSteps() {
+      return [
+        {
+          line: 2, skelLine: 1,
+          title: "1. 第 1 月：无前驱行，LAG 默认返回 NULL / 0",
+          detail: "2025-01 营收 100 万，前面没有上月数据，累计总额 running_total = 100。",
+          vars: { month: "2025-01", running: 100 },
+          state: {
+            tag: "计算至第 1 月",
+            rows: [
+              { cls: "row-match", cells: { month: "2025-01", rev: 100, prev: null, diff: "+100", run: 100 } },
+              { cells: { month: "2025-02", rev: 150, prev: "—", diff: "—", run: "—" } },
+              { cells: { month: "2025-03", rev: 120, prev: "—", diff: "—", run: "—" } },
+              { cells: { month: "2025-04", rev: 200, prev: "—", diff: "—", run: "—" } }
+            ],
+            cmd: "LAG(revenue, 1) OVER (ORDER BY month)",
+            cli: [{ kind: "dim", text: "首行无前驱，LAG(revenue, 1, 0) 会用 0 代替 NULL" }]
+          }
+        },
+        {
+          line: 3, skelLine: 1,
+          title: "2. 第 2、3 月：自动拉取上月值算环比并持续累加",
+          detail: "2 月较 1 月 +50 (累计 250)；3 月回落 -30 (累计 370)。",
+          vars: { month: "2025-03", running: 370 },
+          state: {
+            tag: "计算至第 3 月",
+            rows: [
+              { cells: { month: "2025-01", rev: 100, prev: null, diff: "+100", run: 100 } },
+              { cls: "row-match", cells: { month: "2025-02", rev: 150, prev: 100, diff: "+50", run: 250 } },
+              { cls: "row-danger", cells: { month: "2025-03", rev: 120, prev: 150, diff: "-30", run: 370 } },
+              { cells: { month: "2025-04", rev: 200, prev: "—", diff: "—", run: "—" } }
+            ],
+            cmd: "revenue - LAG(revenue, 1, 0) OVER (ORDER BY month) AS diff",
+            cli: [{ kind: "ok", text: "✓ 无需自连接 JOIN，一行 SQL 直接算出环比！" }]
+          }
+        },
+        {
+          line: 4, skelLine: 2,
+          title: "3. 第 4 月：SUM() OVER 累计营收达到 570 万",
+          detail: "每行既保留自身当月金额，又贴上了截至当月的 running_total 滚动累计值！",
+          vars: { total: 570 },
+          telemetry: { alert: false, text: "✓ 累计总额 100+150+120+200 = 570！" },
+          state: {
+            tag: "4 rows in set",
+            rows: [
+              { cells: { month: "2025-01", rev: 100, prev: null, diff: "+100", run: 100 } },
+              { cells: { month: "2025-02", rev: 150, prev: 100, diff: "+50", run: 250 } },
+              { cells: { month: "2025-03", rev: 120, prev: 150, diff: "-30", run: 370 } },
+              { cls: "row-match", cells: { month: "2025-04", rev: 200, prev: 120, diff: "+80", run: 570 }, badge: { col: "run", kind: "ok", text: "总计" } }
+            ],
+            cmd: "SELECT month, revenue, LAG(...), SUM(revenue) OVER (ORDER BY month) FROM monthly_sales;",
+            cli: [{ kind: "ok", text: "4 rows in set (0.00 sec)" }]
+          }
+        }
+      ];
+    }
+
+    player.setSteps(buildSteps());
+    return player;
+  };
+
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 7-1: CREATE INDEX & EXPLAIN (index-explain/btree-lookup)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["index-explain/btree-lookup"] = function (mount, sublab) {
+    var player = new DSL.Player({
+      sublab: sublab,
+      mount: mount,
+      setupToolbar: function (bar, pl) {
+        bar.appendChild(SqlUI.btn("💥 优化前: 全表扫描 type=ALL", "bug", function () { pl.setSteps(buildSteps("all"), true); }));
+        bar.appendChild(SqlUI.btn("⚡ 优化后: 索引直达 type=ref", "run", function () { pl.setSteps(buildSteps("ref"), true); }));
+      },
+      renderCanvas: function (st, step, pl) {
+        pl.elCanvas.innerHTML = '<div class="sql-stage">' +
+          SqlUI.table({
+            title: "EXPLAIN 执行计划对比", tag: st.tag, tagKind: step.isBug ? "bad" : "ok", wrapClass: step.isBug ? "is-danger" : "is-result",
+            cols: [{ key: "type", label: "type" }, { key: "key", label: "key (命中索引)" }, { key: "rows", label: "rows (扫描行数)" }, { key: "extra", label: "Extra" }],
+            rows: st.explainRows
+          }) +
+          SqlUI.cli(st.cmd, st.cli) + '</div>';
+      }
+    });
+
+    function buildSteps(mode) {
+      if (mode === "all") {
+        return [{
+          line: 2, isBug: true, skelLine: 1,
+          title: "💥 无索引：type=ALL，被迫全表扫描 100,000 行！",
+          detail: "user_id 列没有目录索引，MySQL 只能把整张 orders 表从第 1 行翻到第 10 万行。",
+          vars: { type: "ALL", key: "NULL", rows: 100000 },
+          telemetry: { alert: true, text: "💥 警告：检测到全表扫描 type=ALL (rows=100,000)！" },
+          state: {
+            tag: "慢查询 · 全表扫",
+            explainRows: [{ cls: "row-danger", cells: { type: "ALL", key: null, rows: "100,000", extra: "Using where" } }],
+            cmd: "EXPLAIN SELECT * FROM orders WHERE user_id = 1042;",
+            cli: [{ kind: "err", text: "扫描 100,000 行，仅返回 2 行 — 极度浪费磁盘 I/O！" }]
+          }
+        }];
+      }
+      return [
+        {
+          line: 5, skelLine: 2,
+          title: "1. CREATE INDEX idx_user_id ON orders (user_id)",
+          detail: "为 user_id 列构建有序 B+ 树二级索引，相当于给厚书加上按 user_id 排好序的目录。",
+          vars: { index: "idx_user_id" },
+          state: {
+            tag: "索引构建中...",
+            explainRows: [{ cls: "row-scan", cells: { type: "DDL", key: "idx_user_id", rows: "B+树就绪", extra: "已排序" } }],
+            cmd: "CREATE INDEX idx_user_id ON orders (user_id);",
+            cli: [{ kind: "ok", text: "Query OK, 0 rows affected · 二级索引已生效" }]
+          }
+        },
+        {
+          line: 8, skelLine: 3,
+          title: "2. 再次 EXPLAIN：type=ref，rows 从 100,000 骤降至 2 行！",
+          detail: "MySQL 直接沿索引定位到 user_id=1042 的那 2 条记录，查询速度提升数百倍！",
+          vars: { type: "ref", key: "idx_user_id", rows: 2 },
+          telemetry: { alert: false, text: "✓ 扫描行数从 100,000 → 2 行！" },
+          state: {
+            tag: "极速命中索引",
+            explainRows: [{ cls: "row-match", cells: { type: "ref", key: "idx_user_id", rows: "2", extra: "Using index condition" }, badge: { col: "rows", kind: "ok", text: "降 50000×" } }],
+            cmd: "EXPLAIN SELECT * FROM orders WHERE user_id = 1042;",
+            cli: [{ kind: "ok", text: "1 row in set · type=ref, key=idx_user_id, rows=2" }]
+          }
+        }
+      ];
+    }
+
+    player.setSteps(buildSteps("ref"));
+    return player;
+  };
+
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 7-2: 联合索引最左前缀法则 (index-explain/leftmost-prefix)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["index-explain/leftmost-prefix"] = function (mount, sublab) {
+    var player = new DSL.Player({
+      sublab: sublab,
+      mount: mount,
+      setupToolbar: function (bar, pl) {
+        bar.appendChild(SqlUI.btn("▶ 逐条检验 3 个 WHERE 案例", "run", function () { pl.setSteps(buildSteps(), true); }));
+      },
+      renderCanvas: function (st, step, pl) {
+        pl.elCanvas.innerHTML = '<div class="sql-stage">' +
+          SqlUI.table({
+            title: "联合索引 idx_das (dept, age, score) 命中矩阵", tag: st.tag, tagKind: step.isBug ? "bad" : "ok", wrapClass: step.isBug ? "is-danger" : "is-result",
+            cols: [{ key: "sql", label: "WHERE 条件" }, { key: "cols", label: "命中索引列" }, { key: "type", label: "EXPLAIN type" }],
+            rows: st.rows
+          }) + SqlUI.cli(st.cmd, st.cli) + '</div>';
+      }
+    });
+
+    function buildSteps() {
+      return [
+        {
+          line: 3, skelLine: 2,
+          title: "案例 1：dept='后端' AND age=22 AND score=90 → 全命中！",
+          detail: "从最左列 dept 开始连续等值匹配，3 列全部参与 B+ 树精确定位 (ref)。",
+          vars: { hitCols: "3/3", type: "ref" },
+          state: {
+            tag: "3 列全命中",
+            rows: [{ cls: "row-match", cells: { sql: "dept='后端' AND age=22 AND score=90", cols: "dept, age, score", type: "ref (极快)" } }],
+            cmd: "EXPLAIN SELECT * FROM students WHERE dept='后端' AND age=22 AND score=90;",
+            cli: [{ kind: "ok", text: "✓ 最左前缀完整连续，3 列全部生效！" }]
+          }
+        },
+        {
+          line: 5, isBug: true, skelLine: 2,
+          title: "💥 案例 2：age=22 AND score=90（跳过首列 dept）→ 索引失效！",
+          detail: "联合索引先按 dept 排好序，没给 dept 条件无法定位起点，直接退化为 type=ALL 全表扫描！",
+          vars: { hitCols: "0/3", type: "ALL 💥" },
+          telemetry: { alert: true, text: "💥 最左前缀断裂：跳过首列 dept 导致索引失效！" },
+          state: {
+            tag: "索引失效!",
+            rows: [
+              { cells: { sql: "dept='后端' AND age=22 AND score=90", cols: "dept, age, score", type: "ref" } },
+              { cls: "row-danger", cells: { sql: "age=22 AND score=90", cols: "无 (缺首列 dept)", type: "ALL (全表扫)" }, badge: { col: "type", kind: "no", text: "失效!" } }
+            ],
+            cmd: "EXPLAIN SELECT * FROM students WHERE age=22 AND score=90;",
+            cli: [{ kind: "err", text: "key = NULL · 缺失最左列 dept，B+ 树无法定位！" }]
+          }
+        },
+        {
+          line: 7, skelLine: 2,
+          title: "案例 3：dept='后端' AND age > 20 AND score=90 → 范围截断",
+          detail: "dept 精确匹配 + age 范围扫描，但遇到 `>` 后面的 score 列无法继续走索引精确定位。",
+          vars: { hitCols: "2/3 (截断)", type: "range" },
+          state: {
+            tag: "部分命中 (range)",
+            rows: [
+              { cells: { sql: "dept='后端' AND age=22 AND score=90", cols: "dept, age, score", type: "ref" } },
+              { cls: "row-drop", cells: { sql: "age=22 AND score=90", cols: "无 (缺首列 dept)", type: "ALL" } },
+              { cls: "row-scan", cells: { sql: "dept='后端' AND age>20 AND score=90", cols: "dept, age (score 被截断)", type: "range" }, badge: { col: "cols", kind: "lock", text: "范围截断" } }
+            ],
+            cmd: "EXPLAIN SELECT * FROM students WHERE dept='后端' AND age > 20 AND score=90;",
+            cli: [{ kind: "ok", text: "type=range · 范围条件之后的列不再参与索引二分定位" }]
+          }
+        }
+      ];
+    }
+
+    player.setSteps(buildSteps());
+    return player;
+  };
+
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 8-1: BEGIN / SAVEPOINT / ROLLBACK / COMMIT (tx-lock/acid-rollback)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["tx-lock/acid-rollback"] = function (mount, sublab) {
+    var player = new DSL.Player({
+      sublab: sublab,
+      mount: mount,
+      setupToolbar: function (bar, pl) {
+        bar.appendChild(SqlUI.btn("💥 异常中断 → ROLLBACK 回滚", "bug", function () { pl.setSteps(buildSteps("rollback"), true); }));
+        bar.appendChild(SqlUI.btn("✓ 正常转账 → COMMIT 落盘", "run", function () { pl.setSteps(buildSteps("commit"), true); }));
+      },
+      renderCanvas: function (st, step, pl) {
+        pl.elCanvas.innerHTML = '<div class="sql-stage">' +
+          SqlUI.table({
+            title: "accounts 账户余额账本 (总资金守恒 1000 元)", tag: st.tag, tagKind: step.isBug ? "bad" : "ok", wrapClass: step.isBug ? "is-danger" : (st.done ? "is-result" : ""),
+            cols: [{ key: "id", label: "id" }, { key: "owner", label: "owner" }, { key: "balance", label: "balance (元)", cls: "col-idx" }, { key: "txState", label: "状态" }],
+            rows: st.rows
+          }) + SqlUI.cli(st.cmd, st.cli) + '</div>';
+      }
+    });
+
+    function buildSteps(mode) {
+      var steps = [
+        {
+          line: 1, skelLine: 1,
+          title: "1. START TRANSACTION：记录事务起点快照 (总余额=1000)",
+          detail: "Alice=600，Bob=400。事务开启后所有修改都暂存并写入 Undo Log 以便随时反悔。",
+          vars: { total: 1000, tx: "ACTIVE" },
+          state: {
+            tag: "事务已开启",
+            rows: [
+              { cells: { id: 1, owner: "Alice", balance: 600, txState: "已拍快照" } },
+              { cells: { id: 2, owner: "Bob", balance: 400, txState: "已拍快照" } }
+            ],
+            cmd: "START TRANSACTION;",
+            cli: [{ kind: "dim", text: "Query OK, 0 rows affected (总余额 600 + 400 = 1000)" }]
+          }
+        },
+        {
+          line: 2, skelLine: 2,
+          title: "2. UPDATE 扣除 Alice 200 元（600 → 400，暂未提交）",
+          detail: "此时钱从 Alice 账上扣了但还没进 Bob 账户，其他并发会话仍看不到这一中间态！",
+          vars: { alice: 400, bob: 400, uncommitted: true },
+          state: {
+            tag: "未提交修改中",
+            rows: [
+              { cls: "row-scan", cells: { id: 1, owner: "Alice", balance: "600 → 400", txState: "未提交 (-200)" }, cellCls: { balance: "cell-mod" } },
+              { cells: { id: 2, owner: "Bob", balance: 400, txState: "待入账" } }
+            ],
+            cmd: "UPDATE accounts SET balance = balance - 200 WHERE id = 1;",
+            cli: [{ kind: "dim", text: "Query OK, 1 row affected (Undo Log 已记住原值 600)" }]
+          }
+        }
+      ];
+
+      if (mode === "rollback") {
         steps.push({
-          line: line, skelLine: 1,
-          title: visible ? ("✓ 命中可见版本：trx_id = " + v.trx + ", val = " + v.val) : ("✗ 版本 trx_id = " + v.trx + " 不可见（" + reason + "），顺 roll_ptr 找下一版"),
-          detail: reason,
-          vars: { 检查版本: "trx=" + v.trx + ", val=" + v.val, 判定: visible ? "VISIBLE ✓" : "HIDDEN ✗" },
-          state: { chain: chain, cursor: i, hit: visible ? i : -1, rv: rv }
+          line: 6, isBug: true, skelLine: 3,
+          title: "3. 💥 入账前发生异常 → ROLLBACK 一键撤销，Alice 复原 600！",
+          detail: "多亏原子性 (Atomicity)：整笔事务回到起点，Alice 不会白丢 200 元，总余额依然守恒 1000！",
+          vars: { alice: 600, bob: 400, tx: "ROLLED BACK" },
+          telemetry: { alert: false, text: "✓ ROLLBACK 成功撤销半成品修改，资金 100% 守恒！" },
+          state: {
+            tag: "已回滚复原",
+            rows: [
+              { cls: "row-match", cells: { id: 1, owner: "Alice", balance: "400 → 600", txState: "已回滚复原" }, badge: { col: "balance", kind: "ok", text: "守恒" } },
+              { cells: { id: 2, owner: "Bob", balance: 400, txState: "未受影响" } }
+            ],
+            cmd: "ROLLBACK;",
+            cli: [{ kind: "ok", text: "Query OK · Alice=600, Bob=400 (总余额 1000 守恒!)" }]
+          }
         });
-        if (visible) break;
+      } else {
+        steps.push(
+          {
+            line: 4, skelLine: 2,
+            title: "3. UPDATE 为 Bob 入账 200 元（400 → 600）",
+            detail: "借贷双方都完成更新，总余额恢复 400 + 600 = 1000。",
+            vars: { alice: 400, bob: 600 },
+            state: {
+              tag: "双方已更新",
+              rows: [
+                { cls: "row-match", cells: { id: 1, owner: "Alice", balance: 400, txState: "-200" } },
+                { cls: "row-match", cells: { id: 2, owner: "Bob", balance: "400 → 600", txState: "+200" }, cellCls: { balance: "cell-mod" } }
+              ],
+              cmd: "UPDATE accounts SET balance = balance + 200 WHERE id = 2;",
+              cli: [{ kind: "ok", text: "Query OK, 1 row affected (400 + 600 = 1000)" }]
+            }
+          },
+          {
+            line: 7, skelLine: 3,
+            title: "4. COMMIT 持久落盘：转账原子生效！",
+            detail: "Redo Log 刷盘，所有其他事务从此刻起同时看到 Alice=400、Bob=600。",
+            vars: { tx: "COMMITTED", total: 1000 },
+            telemetry: { alert: false, text: "✓ 事务 COMMIT 完成，ACID 四性全部满足！" },
+            state: {
+              done: true, tag: "已提交落盘",
+              rows: [
+                { cls: "row-match", cells: { id: 1, owner: "Alice", balance: 400, txState: "COMMITTED" } },
+                { cls: "row-match", cells: { id: 2, owner: "Bob", balance: 600, txState: "COMMITTED" } }
+              ],
+              cmd: "COMMIT;",
+              cli: [{ kind: "ok", text: "Query OK, 0 rows affected · 持久保存 Alice=400, Bob=600" }]
+            }
+          }
+        );
       }
       return steps;
     }
 
+    player.setSteps(buildSteps("rollback"));
+    return player;
+  };
+
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 8-2: SELECT ... FOR UPDATE 行锁与死锁 (tx-lock/row-lock)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["tx-lock/row-lock"] = function (mount, sublab) {
     var player = new DSL.Player({
-      sublab: sublab, mount: mount,
+      sublab: sublab,
+      mount: mount,
       setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill active" data-rv="10,12">活跃 m_ids=[10, 12] (命中 trx=11)</button>' +
-          '<button type="button" class="case-pill" data-rv="10,11,12">活跃 m_ids=[10, 11, 12] (退到 trx=8)</button>';
-        bar.querySelectorAll("[data-rv]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-rv]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            var arr = btn.getAttribute("data-rv").split(",").map(Number);
-            pl.setSteps(buildReadView(arr), true);
-          });
-        });
+        bar.appendChild(SqlUI.btn("💥 演示交叉加锁死锁 (1213)", "bug", function () { pl.setSteps(buildSteps("deadlock"), true); }));
+        bar.appendChild(SqlUI.btn("✓ 同序加锁无死锁排队", "run", function () { pl.setSteps(buildSteps("safe"), true); }));
       },
       renderCanvas: function (st, step, pl) {
-        var svg = SVG.el("svg", { viewBox: "0 0 560 155", class: "lab-svg" });
-        svg.appendChild(SVG.defs());
-        st.chain.forEach(function (node, i) {
-          var x = 28 + i * 180, y = 48;
-          var isHit = st.hit === i;
-          var isCur = st.cursor === i && !isHit;
-          var g = SVG.el("g", { "data-flip-id": "mv-" + node.trx });
-          if (isHit) {
-            g.appendChild(SVG.el("rect", { x: x - 4, y: y - 4, width: 138, height: 64, rx: 14, fill: "none", stroke: "#84CC16", "stroke-width": 2, class: "svg-node-halo" }));
-          }
-          g.appendChild(SVG.el("rect", { x: x, y: y, width: 130, height: 56, rx: 12, fill: isHit ? "var(--lime-soft)" : isCur ? "var(--rose-soft)" : "var(--bg-card)", stroke: isHit ? "#84CC16" : isCur ? "var(--rose)" : "var(--lavender)", "stroke-width": 2 }));
-          g.appendChild(SVG.el("text", { x: x + 65, y: y + 23, "text-anchor": "middle", fill: "var(--text-main)", "font-size": "13", "font-weight": "800", class: "mono" }, "val = " + node.val));
-          g.appendChild(SVG.el("text", { x: x + 65, y: y + 43, "text-anchor": "middle", fill: "var(--text-sec)", "font-size": "11", "font-weight": "700", class: "mono" }, "trx_id = " + node.trx));
-          svg.appendChild(g);
-          if (i < st.chain.length - 1) {
-            svg.appendChild(SVG.el("line", { x1: x + 130, y1: y + 28, x2: x + 176, y2: y + 28, stroke: "var(--lavender)", "stroke-width": 2.2, class: isCur ? "svg-flow-edge" : "", "marker-end": "url(#arr-lav)" }));
-            svg.appendChild(SVG.el("text", { x: x + 153, y: y + 18, "text-anchor": "middle", fill: "var(--text-muted)", "font-size": "9.5", class: "mono" }, "roll_ptr"));
-          }
-        });
-        pl.elCanvas.innerHTML = "";
-        pl.elCanvas.appendChild(svg);
+        pl.elCanvas.innerHTML = '<div class="sql-stage">' +
+          SqlUI.table({
+            title: "InnoDB 行级排他锁 (X Lock) 实时占用表", tag: st.tag, tagKind: step.isBug ? "bad" : "ok", wrapClass: step.isBug ? "is-danger" : "is-result",
+            cols: [{ key: "row", label: "数据行" }, { key: "holder", label: "当前持锁事务" }, { key: "waiter", label: "阻塞等待事务" }],
+            rows: st.rows
+          }) + SqlUI.cli(st.cmd, st.cli) + '</div>';
       }
     });
-    player.setSteps(buildReadView([10, 12]), false);
-    return player;
-  };
 
-  // ===========================================================================
-  // 05-2: mvcc/isolation (RC vs RR)
-  // ===========================================================================
-  DSL.LABS["mvcc/isolation"] = function (mount, sublab) {
-    function buildIso(level) {
-      return [
-        {
-          line: 2, skelLine: 1,
-          title: "① 事务 A 第一次 SELECT：生成 ReadView_1，读出旧值 val = 100",
-          detail: "此时并发事务 B 尚未提交修改。",
-          vars: { 隔离级别: level, 首次读取: 100 },
-          state: { items: [{ flipId: "rv1", label: "ReadView_1 → 100", sub: "首次快照读", tone: "focus-lav" }], banner: "事务 A 首次 SELECT 得 100" }
-        },
-        {
-          line: 3, skelLine: 1,
-          title: "② 并发事务 B 修改 val = 999 并 COMMIT 提交！",
-          detail: "Undo 版本链新增了已提交版本 (trx=21, val=999)。",
-          vars: { 事务B: "已提交 999", Undo链头: 999 },
-          state: {
-            items: [
-              { flipId: "rv1", label: "ReadView_1 (100)", sub: "A 的旧视图", tone: "focus-lav" },
-              { flipId: "txb", label: "Tx B COMMIT: 999", sub: "新提交版本", tone: "focus-amber" }
-            ],
-            banner: "事务 B 提交了 999"
+    function buildSteps(mode) {
+      if (mode === "deadlock") {
+        return [
+          {
+            line: 2, skelLine: 1,
+            title: "1. T1 锁住 id=1，同时 T2 锁住 id=2",
+            detail: "两个事务各自成功拿到了对方下一步正要申请的那把行锁。",
+            vars: { T1_holds: "id=1", T2_holds: "id=2" },
+            state: {
+              tag: "各自持锁",
+              rows: [
+                { cls: "row-scan", cells: { row: "accounts id=1", holder: "T1 (X Lock)", waiter: "无" } },
+                { cls: "row-scan", cells: { row: "accounts id=2", holder: "T2 (X Lock)", waiter: "无" } }
+              ],
+              cmd: "T1: lock(id=1)  |  T2: lock(id=2)",
+              cli: [{ kind: "dim", text: "目前尚无冲突，但交叉隐患已埋下..." }]
+            }
+          },
+          {
+            line: 6, isBug: true, skelLine: 2,
+            title: "2. 💥 T1 等 id=2，T2 等 id=1 → 死锁环形成，ERROR 1213！",
+            detail: "InnoDB 死锁检测器瞬间发现 T1→T2→T1 循环等待，主动回滚代价更小的 T2 让 T1 顺利完成。",
+            vars: { error: "1213 Deadlock", victim: "T2 rolled back" },
+            telemetry: { alert: true, text: "💥 死锁环被 InnoDB 检测并自动回滚 T2 解开！" },
+            state: {
+              tag: "DEADLOCK 1213!",
+              rows: [
+                { cls: "row-danger", cells: { row: "accounts id=1", holder: "T1 (X Lock)", waiter: "T2 等待 T1!" }, badge: { col: "waiter", kind: "no", text: "环路!" } },
+                { cls: "row-danger", cells: { row: "accounts id=2", holder: "T2 (X Lock)", waiter: "T1 等待 T2!" }, badge: { col: "waiter", kind: "no", text: "环路!" } }
+              ],
+              cmd: "T1: SELECT ... id=2 FOR UPDATE;  |  T2: SELECT ... id=1 FOR UPDATE;",
+              cli: [{ kind: "err", text: "ERROR 1213 (40001): Deadlock found when trying to get lock; try restarting transaction" }]
+            }
           }
-        },
-        {
-          line: 5, skelLine: 1, isBug: level === "RC",
-          title: level === "RC" ? "💥 ③ RC 模式重建 ReadView_2 → 读出 999！（同一事务两次读不一样）" : "✓ ③ RR 模式复用 ReadView_1 → 依然读出 100！（可重复读达成）",
-          detail: level === "RC" ? "READ COMMITTED 每次查询生成新快照，因此立刻看见了 B 新提交的 999。" : "REPEATABLE READ 复用第一次快照，B 的 999 在 ReadView_1 眼中仍属未来事务不可见！",
-          vars: { 第二次读取: level === "RC" ? 999 : 100, 隔离级别: level },
-          telemetry: level === "RC" ? { alert: true, text: "⚠ RC 出现不可重复读 (100 → 999)" } : null,
-          state: {
-            items: [
-              { flipId: "res", label: level === "RC" ? "第二次读: 999!" : "第二次读: 100 ✓", sub: level === "RC" ? "不可重复读" : "可重复读", tone: level === "RC" ? "focus-rose" : "focus-lime" }
-            ],
-            banner: level === "RC" ? "RC：100 → 999（视图刷新）" : "RR：100 → 100（视图锁定）"
-          }
-        }
-      ];
-    }
-
-    var player = new DSL.Player({
-      sublab: sublab, mount: mount,
-      setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill active" data-iso="RR">REPEATABLE READ (复用 ReadView)</button>' +
-          '<button type="button" class="case-pill bug-btn" data-iso="RC">💥 READ COMMITTED (重建 ReadView)</button>';
-        bar.querySelectorAll("[data-iso]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-iso]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            pl.setSteps(buildIso(btn.getAttribute("data-iso")), true);
-          });
-        });
-      },
-      renderCanvas: function (st, step, pl) { renderChipsRow(pl.elCanvas, st.items || [], st.banner); }
-    });
-    player.setSteps(buildIso("RR"), false);
-    return player;
-  };
-
-  // ===========================================================================
-  // 06-1: locks/nextkey
-  // ===========================================================================
-  DSL.LABS["locks/nextkey"] = function (mount, sublab) {
-    function buildLock(mode) {
-      if (mode === "record") {
-        return [{
-          line: 6, skelLine: 1,
-          title: "唯一主键等值查 id = 10 命中：Next-Key Lock 自动退化为精准 Record Lock [10]！",
-          detail: "只锁住 id=10 这一行，旁边的缝隙 (5, 10) 和 (10, 20) 依然允许并发插入！",
-          vars: { 锁类型: "Record Lock [10]", 锁间隙: "无" },
-          state: {
-            items: [
-              { flipId: "k5", label: "id = 5", sub: "自由", tone: "" },
-              { flipId: "g1", label: "(5, 10)", sub: "开放", tone: "" },
-              { flipId: "k10", label: "🔒 [10]", sub: "精准行锁", tone: "focus-lime" },
-              { flipId: "g2", label: "(10, 20)", sub: "开放", tone: "" },
-              { flipId: "k20", label: "id = 20", sub: "自由", tone: "" }
-            ],
-            banner: "唯一键等值命中 → 退化为单行 Record Lock"
-          }
-        }];
-      }
-      return [
-        {
-          line: 4, skelLine: 1,
-          title: "查不存在的 id = 15 FOR UPDATE：退化为 Gap Lock 间隙锁住开区间 (10, 20)！",
-          detail: "把 10 到 20 之间的“空气缝隙”死死锁住，准备防御一切幻读插入！",
-          vars: { 锁类型: "Gap Lock (10, 20)", 封锁范围: "11..19" },
-          state: {
-            items: [
-              { flipId: "k10", label: "id = 10", sub: "未锁行", tone: "focus-lav" },
-              { flipId: "g2", label: "🔒 间隙 (10, 20)", sub: "Gap Lock", tone: "focus-amber" },
-              { flipId: "k20", label: "id = 20", sub: "未锁行", tone: "focus-lav" }
-            ],
-            banner: "Gap Lock 封死开区间 (10, 20)"
-          }
-        },
-        {
-          line: 5, skelLine: 1, isBug: true,
-          title: "⚡ 并发事务尝试 INSERT(16) → 落入间隙锁 (10, 20) 被阻塞挂起，幻读被堵死！",
-          detail: "只要本事务不提交释放 Gap Lock，并发事务绝不可能插进 11~19 之间的任何“幻影行”。",
-          vars: { 并发插入: "id=16", 状态: "LOCK WAIT 阻塞" },
-          telemetry: { alert: true, text: "🛡 间隙锁生效：成功拦截并发 INSERT(16) 幻读" },
-          state: {
-            items: [
-              { flipId: "k10", label: "id = 10", sub: "边界", tone: "focus-lav" },
-              { flipId: "g2", label: "🛡 INSERT(16) 阻塞!", sub: "Gap (10, 20)", tone: "focus-rose" },
-              { flipId: "k20", label: "id = 20", sub: "边界", tone: "focus-lav" }
-            ],
-            banner: "🛡 当前读靠间隙锁彻底消灭幻读！"
-          }
-        }
-      ];
-    }
-
-    var player = new DSL.Player({
-      sublab: sublab, mount: mount,
-      setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill active" data-lk="gap">查空档 id=15 (间隙锁防幻读)</button>' +
-          '<button type="button" class="case-pill" data-lk="rec">命中主键 id=10 (退化行锁)</button>';
-        bar.querySelectorAll("[data-lk]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-lk]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            pl.setSteps(buildLock(btn.getAttribute("data-lk") === "rec" ? "record" : "gap"), true);
-          });
-        });
-      },
-      renderCanvas: function (st, step, pl) { renderChipsRow(pl.elCanvas, st.items || [], st.banner); }
-    });
-    player.setSteps(buildLock("gap"), false);
-    return player;
-  };
-
-  // ===========================================================================
-  // 06-2: locks/deadlock
-  // ===========================================================================
-  DSL.LABS["locks/deadlock"] = function (mount, sublab) {
-    function buildDeadlock(safeOrder) {
-      if (safeOrder) {
-        return [{
-          line: 2, skelLine: 1,
-          title: "✅ 统一按 id 升序加锁 (先锁 Row[1] 再锁 Row[2])：等待图无环，零死锁！",
-          detail: "Tx2 必须先拿到 Row[1] 才能往后走，只需短暂排队，永远不会互相卡死。",
-          vars: { 加锁顺序: "id 升序 (1→2)", 等待图: "无环 DAG" },
-          state: { cycle: false, step: 1 }
-        }];
-      }
-      return [
-        {
-          line: 3, skelLine: 1,
-          title: "① Tx1 锁住 Row[1]，同时并发 Tx2 锁住 Row[2]",
-          detail: "双方各自握紧对方接下来想要的资源。",
-          vars: { Tx1持有: "Row[1]", Tx2持有: "Row[2]" },
-          state: { cycle: true, step: 1 }
-        },
-        {
-          line: 5, skelLine: 1, isBug: true,
-          title: "💥 ② Tx1 请求 Row[2] 阻塞，Tx2 请求 Row[1] 阻塞 → Wait-For 形成死锁闭环！",
-          detail: "InnoDB 死锁检测立刻发现闭环，主动选回滚代价更小的 Tx2 牺牲回滚，帮 Tx1 脱困！",
-          vars: { 等待环: "Tx1 ⇄ Tx2", 牺牲回滚: "Tx2 (UNDO)" },
-          telemetry: { alert: true, text: "💥 Deadlock found! Wait-For 检测到环，回滚 Tx2 解锁" },
-          state: { cycle: true, step: 2 }
-        }
-      ];
-    }
-
-    var player = new DSL.Player({
-      sublab: sublab, mount: mount,
-      setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill bug-btn active" data-dl="cycle">💥 交叉加锁引发死锁环</button>' +
-          '<button type="button" class="case-pill" data-dl="safe">✅ 统一按 id 升序加锁防死锁</button>';
-        bar.querySelectorAll("[data-dl]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-dl]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            pl.setSteps(buildDeadlock(btn.getAttribute("data-dl") === "safe"), true);
-          });
-        });
-      },
-      renderCanvas: function (st, step, pl) {
-        var svg = SVG.el("svg", { viewBox: "0 0 460 190", class: "lab-svg", style: "max-width:460px" });
-        svg.appendChild(SVG.defs());
-        var nodes = [
-          { id: "tx1", x: 110, y: 45, lbl: "Tx1", tone: st.step === 2 ? "rose" : "lav" },
-          { id: "r1", x: 340, y: 45, lbl: "Row[1]", tone: "lime" },
-          { id: "tx2", x: 340, y: 145, lbl: "Tx2", tone: st.step === 2 ? "rose" : "amber" },
-          { id: "r2", x: 110, y: 145, lbl: "Row[2]", tone: "lime" }
         ];
-        // Edges
-        svg.appendChild(SVG.el("line", { x1: 155, y1: 45, x2: 295, y2: 45, stroke: "#84CC16", "stroke-width": 2.2, "marker-end": "url(#arr-lime)" }));
-        svg.appendChild(SVG.el("text", { x: 225, y: 36, "text-anchor": "middle", fill: "var(--emerald)", "font-size": "10", class: "mono" }, "持有"));
-        if (st.cycle) {
-          svg.appendChild(SVG.el("line", { x1: 295, y1: 145, x2: 155, y2: 145, stroke: "#84CC16", "stroke-width": 2.2, "marker-end": "url(#arr-lime)" }));
-          if (st.step === 2) {
-            svg.appendChild(SVG.el("line", { x1: 110, y1: 70, x2: 110, y2: 118, stroke: "var(--rose)", "stroke-width": 2.6, class: "svg-flow-edge", "marker-end": "url(#arr-rose)" }));
-            svg.appendChild(SVG.el("line", { x1: 340, y1: 120, x2: 340, y2: 72, stroke: "var(--rose)", "stroke-width": 2.6, class: "svg-flow-edge", "marker-end": "url(#arr-rose)" }));
-          }
-        }
-        nodes.forEach(function (n) {
-          var g = SVG.el("g", { "data-flip-id": "dl-" + n.id });
-          var fill = n.tone === "rose" ? "var(--rose-soft)" : n.tone === "lime" ? "var(--lime-soft)" : n.tone === "amber" ? "var(--amber-soft)" : "var(--lavender-soft)";
-          var strk = n.tone === "rose" ? "var(--rose)" : n.tone === "lime" ? "#84CC16" : n.tone === "amber" ? "var(--amber)" : "var(--lavender)";
-          g.appendChild(SVG.el("rect", { x: n.x - 42, y: n.y - 20, width: 84, height: 40, rx: 11, fill: fill, stroke: strk, "stroke-width": 2.2 }));
-          g.appendChild(SVG.el("text", { x: n.x, y: n.y + 5, "text-anchor": "middle", fill: "var(--text-main)", "font-size": "13", "font-weight": "800", class: "mono" }, n.lbl));
-          svg.appendChild(g);
-        });
-        pl.elCanvas.innerHTML = "";
-        pl.elCanvas.appendChild(svg);
-      }
-    });
-    player.setSteps(buildDeadlock(false), false);
-    return player;
-  };
-
-  // ===========================================================================
-  // 07-1: schema/normal
-  // ===========================================================================
-  DSL.LABS["schema/normal"] = function (mount, sublab) {
-    var steps = [
-      {
-        line: 1, skelLine: 1,
-        title: "0NF 原始大宽表：多值列 + 重复商品名称 + 重复客户地址（更新异常）",
-        detail: "改一次客户电话要扫描更新一万条历史订单！",
-        vars: { 当前范式: "0NF (冗余严重)", 表数: 1 },
-        state: { items: [{ flipId: "t0", label: "大宽表 (订单, 商品s, 客户+地址)", sub: "冗余高", tone: "focus-rose" }], banner: "0NF：全部信息揉成一团" }
-      },
-      {
-        line: 2, skelLine: 1,
-        title: "1NF 原子列化 + 2NF 拆出 Products(商品id, 商品名)",
-        detail: "消除非主属性对联合主键的部分依赖。",
-        vars: { 当前范式: "2NF", 表数: 2 },
-        state: {
-          items: [
-            { flipId: "t1", label: "Orders(oid, uid, pid)", sub: "订单事实", tone: "focus-lav" },
-            { flipId: "t2", label: "Products(pid, pname)", sub: "独立商品表 ✓", tone: "focus-lime" }
-          ],
-          banner: "2NF：商品属性独立拆表"
-        }
-      },
-      {
-        line: 4, skelLine: 1,
-        title: "3NF 消除传递依赖 oid → uid → addr：拆出 Customers(uid, addr)！",
-        detail: "客户改地址只需更新 Customers 的 1 行，彻底根除更新/插入/删除异常。",
-        vars: { 当前范式: "3NF ✓", 表数: 3 },
-        state: {
-          items: [
-            { flipId: "t1", label: "Orders(oid, uid, pid)", sub: "纯关联外键", tone: "focus-lime" },
-            { flipId: "t2", label: "Products(pid, pname)", sub: "商品表", tone: "focus-lime" },
-            { flipId: "t3", label: "Customers(uid, addr)", sub: "独立客户表 ✓", tone: "focus-lime" }
-          ],
-          banner: "✓ 三大范式拆解完成：零冗余高内聚"
-        }
-      }
-    ];
-    var player = new DSL.Player({ sublab: sublab, mount: mount, renderCanvas: function (st, step, pl) { renderChipsRow(pl.elCanvas, st.items || [], st.banner); } });
-    player.setSteps(steps, false);
-    return player;
-  };
-
-  // ===========================================================================
-  // 07-2: schema/sharding (Consistent Hash Ring)
-  // ===========================================================================
-  DSL.LABS["schema/sharding"] = function (mount, sublab) {
-    function buildRing(addShard3) {
-      if (!addShard3) {
-        return [{
-          line: 4, skelLine: 1,
-          title: "3 个分片 Shard0(0°), Shard1(120°), Shard2(240°) 均匀瓜分哈希环",
-          detail: "数据 key 顺时针落向最近分片节点。",
-          vars: { 分片数: 3, 路由策略: "顺时针最近 Shard" },
-          state: { shards: [0, 120, 240], keys: [45, 90, 160, 210, 300], newlyAdded: -1 }
-        }];
-      }
-      return [{
-        line: 5, skelLine: 1,
-        title: "平滑扩容：在 60° 插入 Shard3，仅顺时针逆邻 (0°~60°) 的 key=45 迁移到 Shard3！",
-        detail: "其余 key=90, 160, 210, 300 路由纹丝不动！对比普通取模 % 3 → % 4 高达 75% 的大搬迁，简直是天壤之别！",
-        vars: { 新分片: "Shard3 (60°)", 迁移键数: "仅 1/5 (20%!)" },
-        state: { shards: [0, 120, 240, 60], keys: [45, 90, 160, 210, 300], newlyAdded: 3 }
-      }];
-    }
-
-    var player = new DSL.Player({
-      sublab: sublab, mount: mount,
-      setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill active" data-sh="3">3 节点初始哈希环</button>' +
-          '<button type="button" class="case-pill" data-sh="4">+1 扩容 Shard3 (仅迁 1 段弧!)</button>';
-        bar.querySelectorAll("[data-sh]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-sh]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            pl.setSteps(buildRing(btn.getAttribute("data-sh") === "4"), true);
-          });
-        });
-      },
-      renderCanvas: function (st, step, pl) {
-        var svg = SVG.el("svg", { viewBox: "0 0 260 220", class: "lab-svg", style: "max-width:260px" });
-        var cx = 130, cy = 110, R = 76;
-        svg.appendChild(SVG.el("circle", { cx: cx, cy: cy, r: R, fill: "none", stroke: "var(--border-strong)", "stroke-width": 2.4, "stroke-dasharray": "5 4" }));
-
-        st.keys.forEach(function (deg, idx) {
-          var rad = (deg - 90) * Math.PI / 180;
-          var kx = cx + Math.cos(rad) * R, ky = cy + Math.sin(rad) * R;
-          var moved = st.newlyAdded === 3 && deg <= 60;
-          svg.appendChild(SVG.el("circle", { cx: kx, cy: ky, r: 7, fill: moved ? "var(--amber)" : "var(--lavender-soft)", stroke: moved ? "var(--amber)" : "var(--lavender)", "stroke-width": 1.6 }));
-          svg.appendChild(SVG.el("text", { x: cx + Math.cos(rad) * (R - 20), y: cy + Math.sin(rad) * (R - 20) + 4, "text-anchor": "middle", fill: moved ? "var(--amber)" : "var(--text-muted)", "font-size": "9.5", "font-weight": "700", class: "mono" }, "k" + deg));
-        });
-
-        st.shards.forEach(function (deg, i) {
-          var rad = (deg - 90) * Math.PI / 180;
-          var sx = cx + Math.cos(rad) * R, sy = cy + Math.sin(rad) * R;
-          var isNew = i === st.newlyAdded;
-          var g = SVG.el("g", { "data-flip-id": "shard-" + i, "data-ghost-label": "S" + i });
-          if (isNew) g.appendChild(SVG.el("circle", { cx: sx, cy: sy, r: 21, fill: "none", stroke: "#84CC16", "stroke-width": 1.8, class: "svg-node-halo" }));
-          g.appendChild(SVG.el("circle", { cx: sx, cy: sy, r: 16, fill: isNew ? "var(--lime-soft)" : "var(--bg-card)", stroke: isNew ? "#84CC16" : "var(--lavender)", "stroke-width": 2.3 }));
-          g.appendChild(SVG.el("text", { x: sx, y: sy + 4, "text-anchor": "middle", fill: "var(--text-main)", "font-size": "11", "font-weight": "800", class: "mono" }, "S" + i));
-          svg.appendChild(g);
-        });
-        pl.elCanvas.innerHTML = "";
-        pl.elCanvas.appendChild(svg);
-      }
-    });
-    player.setSteps(buildRing(false), false);
-    return player;
-  };
-
-  // ===========================================================================
-  // 08-1: cache-db/lru (InnoDB Young/Old LRU)
-  // ===========================================================================
-  DSL.LABS["cache-db/lru"] = function (mount, sublab) {
-    function buildLRU(naivePollute) {
-      if (naivePollute) {
-        return [{
-          line: 3, skelLine: 1, isBug: true,
-          title: "💥 朴素 LRU 遭遇全表扫描：冷页 P91, P92, P93 冲入头部，热页 P1, P2 全被淘汰 Pop！",
-          detail: "白天高频热页瞬间全失，次日查询命中率雪崩！",
-          vars: { 淘汰热页: "P1, P2", Young保护: "无" },
-          telemetry: { alert: true, text: "💥 缓存污染！热页 P1, P2 被一次性冷页踢出内存" },
-          state: {
-            items: [
-              { flipId: "p93", label: "冷P93", sub: "刚扫入", tone: "focus-rose" },
-              { flipId: "p92", label: "冷P92", sub: "刚扫入", tone: "focus-rose" },
-              { flipId: "p91", label: "冷P91", sub: "刚扫入", tone: "focus-rose" },
-              { flipId: "p3", label: "热P3", sub: "濒临淘汰", tone: "focus-amber" }
-            ],
-            banner: "💥 朴素 LRU：P1, P2 热页惨遭淘汰"
-          }
-        }];
       }
       return [
         {
-          line: 3, skelLine: 1,
-          title: "✅ InnoDB 改进型 LRU：Young 热区 [P1, P2] 与 Old 观察区 [P3, P4] 隔离",
-          detail: "全表扫描新加载的冷页 P91 只允许进入 Old 区头部排队。",
-          vars: { Young区: "P1, P2 (受保护)", Old区新入: "P91" },
+          line: 2, skelLine: 1,
+          title: "1. T1 与 T2 均按统一顺序先申请 id=1 的锁",
+          detail: "T1 先抢到 id=1 排他锁，T2 在门外安静排队等待；没有形成交叉环。",
+          vars: { T1: "持锁", T2: "排队等待" },
           state: {
-            items: [
-              { flipId: "p1", label: "Young: P1", sub: "热页 5/8", tone: "focus-lime" },
-              { flipId: "p2", label: "Young: P2", sub: "热页 5/8", tone: "focus-lime" },
-              { flipId: "p91", label: "Old: P91", sub: "新冷页 3/8", tone: "focus-amber" },
-              { flipId: "p3", label: "Old: P3", sub: "等待淘汰", tone: "" }
+            tag: "顺序排队中",
+            rows: [
+              { cls: "row-scan", cells: { row: "accounts id=1", holder: "T1 (X Lock)", waiter: "T2 排队等待" } },
+              { cells: { row: "accounts id=2", holder: "空闲", waiter: "无" } }
             ],
-            banner: "Young / Old 分段隔离开关：P91 无法挤掉 Young 热页！"
+            cmd: "T1: FOR UPDATE (id=1)  |  T2: FOR UPDATE (id=1) -> waiting...",
+            cli: [{ kind: "dim", text: "同序加锁杜绝了循环等待" }]
           }
         },
         {
-          line: 5, skelLine: 1,
-          title: "冷页 P92 进来也只在 Old 区循环淘汰，Young 区 P1, P2 稳如磐石！",
-          detail: "只有停留超 1s 再次被访问的真热点，才有资格晋升 Young 区。",
-          vars: { Young热页存活率: "100%", P91结局: "Old 区自动淘汰" },
+          line: 7, skelLine: 2,
+          title: "2. T1 COMMIT 释放锁，T2 立即接棒执行成功！",
+          detail: "两个事务串行安全完成了资金修改，零死锁、零报错。",
+          vars: { deadlock: false, status: "OK" },
+          telemetry: { alert: false, text: "✓ 统一加锁顺序 (id=1 → id=2) 彻底根除交叉死锁！" },
           state: {
-            items: [
-              { flipId: "p1", label: "Young: P1", sub: "稳居热区 ✓", tone: "focus-lime" },
-              { flipId: "p2", label: "Young: P2", sub: "稳居热区 ✓", tone: "focus-lime" },
-              { flipId: "p92", label: "Old: P92", sub: "在 Old 区轮换", tone: "focus-lav" },
-              { flipId: "p3", label: "Old: P3", sub: "Old 区", tone: "" }
+            tag: "全部安全提交",
+            rows: [
+              { cls: "row-match", cells: { row: "accounts id=1", holder: "已释放 → T2 完成", waiter: "无" } },
+              { cls: "row-match", cells: { row: "accounts id=2", holder: "已释放 → T2 完成", waiter: "无" } }
             ],
-            banner: "✓ InnoDB 成功抵御全表扫描缓存污染"
+            cmd: "COMMIT;",
+            cli: [{ kind: "ok", text: "✓ T1 与 T2 均已顺利 COMMIT，零死锁！" }]
           }
         }
       ];
     }
 
-    var player = new DSL.Player({
-      sublab: sublab, mount: mount,
-      setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill active" data-lr="safe">InnoDB Young/Old 双段 LRU</button>' +
-          '<button type="button" class="case-pill bug-btn" data-lr="bug">💥 朴素 LRU 被全表扫描冲垮</button>';
-        bar.querySelectorAll("[data-lr]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-lr]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            pl.setSteps(buildLRU(btn.getAttribute("data-lr") === "bug"), true);
-          });
-        });
-      },
-      renderCanvas: function (st, step, pl) { renderChipsRow(pl.elCanvas, st.items || [], st.banner); }
-    });
-    player.setSteps(buildLRU(false), false);
-    return player;
-  };
-
-  // ===========================================================================
-  // 08-2: cache-db/slow (Deferred Join)
-  // ===========================================================================
-  DSL.LABS["cache-db/slow"] = function (mount, sublab) {
-    function buildSlow(deferred) {
-      if (!deferred) {
-        return [{
-          line: 2, skelLine: 1, isBug: true,
-          title: "💥 传统 LIMIT 1000000, 10：对 1000010 行全部回表取整行，然后扔掉前 100 万行！",
-          detail: "白白做了 100 万次随机磁盘回表 I/O，耗时数秒甚至拖垮 DB！",
-          vars: { 回表次数: "1,000,010 次!", 丢弃: "1,000,000 行" },
-          telemetry: { alert: true, text: "💥 百万级无效随机回表 I/O" },
-          state: {
-            items: [
-              { flipId: "s1", label: "回表 100万行", sub: "全丢弃! ✗", tone: "focus-rose" },
-              { flipId: "s2", label: "回表最后 10行", sub: "仅要这 10 行", tone: "focus-amber" }
-            ],
-            banner: "💥 传统深分页：1,000,010 次回表"
-          }
-        }];
-      }
-      return [
-        {
-          line: 6, skelLine: 1,
-          title: "① 子查询先在瘦二级索引树覆盖扫描 1000010 个 id（0 次回表！）",
-          detail: "索引页小、内存命中极高，迅速拿到目标第 1000001~1000010 行的 10 个主键 id。",
-          vars: { 子查询回表: 0, 选出主键数: 10 },
-          state: {
-            items: [
-              { flipId: "d1", label: "覆盖索引扫 id", sub: "0 回表!", tone: "focus-lav" },
-              { flipId: "d2", label: "得出 10 个目标 id", sub: "过滤 100万", tone: "focus-lime" }
-            ],
-            banner: "延迟关联 ①：覆盖索引极速定位 10 个 id"
-          }
-        },
-        {
-          line: 7, skelLine: 1,
-          title: "② 外层 INNER JOIN 仅对最终 10 个 id 精准回表取整行，提速百倍！",
-          detail: "总回表次数从 1,000,010 降至 10 次！",
-          vars: { 总回表次数: "仅 10 次 ✓", 提速: "~100×" },
-          state: {
-            items: [
-              { flipId: "d2", label: "10 个目标 id", sub: "JOIN 主表", tone: "focus-lav" },
-              { flipId: "d3", label: "回表 10 次出结果 ✓", sub: "性能起飞", tone: "focus-lime" }
-            ],
-            banner: "✓ 延迟关联完成：总回表次数 1,000,010 → 10！"
-          }
-        }
-      ];
-    }
-
-    var player = new DSL.Player({
-      sublab: sublab, mount: mount,
-      setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill active" data-sl="ok">✅ 延迟关联 (仅 10 次回表)</button>' +
-          '<button type="button" class="case-pill bug-btn" data-sl="bad">💥 传统 LIMIT 100万偏移</button>';
-        bar.querySelectorAll("[data-sl]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-sl]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            pl.setSteps(buildSlow(btn.getAttribute("data-sl") === "ok"), true);
-          });
-        });
-      },
-      renderCanvas: function (st, step, pl) { renderChipsRow(pl.elCanvas, st.items || [], st.banner); }
-    });
-    player.setSteps(buildSlow(true), false);
+    player.setSteps(buildSteps("safe"));
     return player;
   };
 })(window);

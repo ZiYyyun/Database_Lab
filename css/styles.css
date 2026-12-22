@@ -2122,3 +2122,289 @@ svg [data-flip-id] {
   .chapter-nav-footer { grid-template-columns: 1fr; }
   .cp-footer { padding-left: 14px; }
 }
+
+
+/* ==========================================================================
+   6. MySQL Statement Visualizer — Real Relational Tables & CLI Output
+   ========================================================================== */
+.sql-stage {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.sql-pipeline-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.sql-pipe-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  font-weight: 700;
+  transition: all 0.2s ease;
+}
+
+.sql-pipe-pill.done {
+  background: var(--lavender-soft);
+  border-color: var(--lavender-border);
+  color: var(--lavender);
+}
+
+.sql-pipe-pill.active {
+  background: var(--lime-soft);
+  border-color: #84CC16;
+  color: var(--lime-ink);
+  box-shadow: 0 0 0 2px rgba(132, 204, 22, 0.22);
+}
+
+.sql-tables-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.sql-table-wrap {
+  background: var(--bg-card);
+  border: 1.5px solid var(--border-strong);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
+.sql-table-wrap.is-result {
+  border-color: #84CC16;
+  box-shadow: 0 0 0 3px rgba(132, 204, 22, 0.14), var(--shadow-card);
+}
+
+.sql-table-wrap.is-danger {
+  border-color: var(--rose);
+  box-shadow: 0 0 0 3px var(--rose-soft), var(--shadow-card);
+}
+
+.sql-table-cap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.sql-table-cap .sql-cap-tag {
+  font-size: 10px;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  background: var(--lavender-soft);
+  color: var(--lavender);
+}
+
+.sql-table-cap .sql-cap-tag.ok {
+  background: var(--lime-soft);
+  color: var(--lime-ink);
+}
+
+.sql-table-cap .sql-cap-tag.bad {
+  background: var(--rose-soft);
+  color: var(--rose);
+}
+
+.sql-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.sql-table th {
+  text-align: left;
+  padding: 6px 10px;
+  background: var(--bg-page);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-sec);
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.sql-table th .col-type {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sql-table th.col-hl {
+  background: var(--lavender-soft);
+  color: var(--lavender);
+}
+
+.sql-table th.col-idx {
+  background: var(--lime-soft);
+  color: var(--lime-ink);
+}
+
+.sql-table td {
+  padding: 5.5px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-main);
+  white-space: nowrap;
+  transition: background-color 0.2s ease, opacity 0.2s ease;
+}
+
+.sql-table tr:last-child td { border-bottom: none; }
+
+.sql-table tr.row-scan td {
+  background: var(--lavender-soft);
+}
+
+.sql-table tr.row-match td {
+  background: var(--lime-soft);
+  color: var(--lime-ink);
+  font-weight: 700;
+}
+
+.sql-table tr.row-drop td {
+  opacity: 0.36;
+  text-decoration: line-through;
+  background: transparent;
+}
+
+.sql-table tr.row-danger td {
+  background: var(--rose-soft);
+  color: var(--rose);
+  font-weight: 700;
+}
+
+.sql-table tr.row-new td {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  font-weight: 700;
+}
+
+.sql-table td.cell-null {
+  color: var(--amber);
+  font-style: italic;
+  background: var(--amber-soft);
+}
+
+.sql-table td.cell-mod {
+  color: var(--lavender);
+  font-weight: 800;
+}
+
+.sql-table td.cell-hl {
+  background: rgba(132, 204, 22, 0.22);
+  font-weight: 800;
+}
+
+.sql-row-badge {
+  display: inline-block;
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-sec);
+}
+.sql-row-badge.ok { background: #84CC16; color: #1A2E05; }
+.sql-row-badge.no { background: var(--rose-soft); color: var(--rose); }
+.sql-row-badge.new { background: var(--emerald-soft); color: var(--emerald); }
+.sql-row-badge.lock { background: var(--amber-soft); color: var(--amber); }
+
+/* GROUP BY Colored Buckets */
+.sql-buckets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 10px;
+}
+
+.sql-bucket {
+  background: var(--bg-card);
+  border: 1.5px solid var(--lavender-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.sql-bucket.bucket-pass {
+  border-color: #84CC16;
+  box-shadow: 0 0 0 2px rgba(132, 204, 22, 0.16);
+}
+
+.sql-bucket.bucket-drop {
+  opacity: 0.4;
+  border-style: dashed;
+  border-color: var(--rose);
+}
+
+.sql-bucket-head {
+  padding: 6px 10px;
+  background: var(--lavender-soft);
+  color: var(--lavender);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  display: flex;
+  justify-content: space-between;
+}
+
+.sql-bucket.bucket-pass .sql-bucket-head {
+  background: var(--lime-soft);
+  color: var(--lime-ink);
+}
+
+.sql-bucket-foot {
+  padding: 6px 10px;
+  background: var(--bg-subtle);
+  border-top: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-sec);
+}
+
+/* MySQL Terminal Output Box */
+.sql-cli-box {
+  background: #0F172A;
+  color: #E2E8F0;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-x: auto;
+  border: 1px solid #1E293B;
+}
+
+.sql-cli-box .cli-prompt { color: #BEF264; font-weight: 700; }
+.sql-cli-box .cli-err { color: #FB7185; font-weight: 700; }
+.sql-cli-box .cli-ok { color: #34D399; font-weight: 700; }
+.sql-cli-box .cli-dim { color: #94A3B8; }
+
+.sql-note {
+  font-size: 12px;
+  color: var(--text-sec);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 6px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sql-note strong { color: var(--text-main); }

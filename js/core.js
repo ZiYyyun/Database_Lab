@@ -397,7 +397,7 @@
     this.speed = 1;
     this.timer = null;
     this.skeletonMode = false;
-    this.camEnabled = true;
+    this.camEnabled = false;
     this.disableAutoZoom = false;
     this.camState = { tx: 0, ty: 0, scale: 1 };
 

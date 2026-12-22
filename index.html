@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SQL 执行与索引引擎 · 数据库实验室</title>
+  <title>MySQL 语句实战实验室 · 交互式 SQL 动画教程</title>
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
@@ -14,10 +14,10 @@
           <path d="M3 6h18M3 12h18M3 18h18"/>
         </svg>
       </button>
-      <a href="#sql-exec/pipeline" class="lab-brand">
+      <a href="#select-basic/where-filter" class="lab-brand">
         <span class="terminal-badge" aria-hidden="true">DB</span>
         <span class="lab-brand-name">数据库实验室</span>
-        <span class="lab-edition-pill">INNODB X-RAY</span>
+        <span class="lab-edition-pill">MYSQL 8.0 LAB</span>
       </a>
     </div>
 
@@ -30,7 +30,7 @@
         <kbd class="banner-kbd hide-sm">Ctrl K</kbd>
       </button>
 
-      <span class="cpp-std-pill mono">SQL / InnoDB</span>
+      <span class="cpp-std-pill mono">MySQL 8.0</span>
 
       <button id="audio-toggle-btn" class="banner-btn" type="button" title="切换声学反馈">
         <span id="audio-icon">🔊</span>
@@ -76,7 +76,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
           <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/>
         </svg>
-        <input id="cmd-input" type="text" placeholder="搜索数据库实验（如：B+树、最左前缀、WAL、MVCC、临键锁、死锁、LRU）..." autocomplete="off" />
+        <input id="cmd-input" type="text" placeholder="搜索 MySQL 语句（如：CREATE TABLE、WHERE、GROUP BY、JOIN、WINDOW、EXPLAIN、ROLLBACK）..." autocomplete="off" />
         <kbd>ESC</kbd>
       </div>
       <div id="cmd-list" class="cmd-list"></div>

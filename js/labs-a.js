@@ -1,733 +1,936 @@
+/* ═══════════════════════════════════════════════════════════════
+   MySQL 语句实战实验室 — Labs Module A (Ch 01 - 04)
+   Real Relational Tables + Row/Bucket/JOIN Step Animations
+   ═══════════════════════════════════════════════════════════════ */
 (function (global) {
   "use strict";
-
   var DSL = global.DSL;
-  var SVG = DSL.SVG;
   var esc = DSL.esc;
 
-  function renderChipsRow(canvas, items, banner) {
-    var wrap = document.createElement("div");
-    wrap.style.cssText = "width:100%;display:flex;flex-direction:column;align-items:center;gap:14px;";
-    if (banner) {
-      var bn = document.createElement("div");
-      bn.style.cssText = "font-size:12.5px;font-weight:700;padding:5px 12px;border-radius:8px;background:var(--bg-subtle);";
-      bn.innerHTML = banner;
-      wrap.appendChild(bn);
+  // Shared MySQL Table UI Renderer (also used by labs-b.js)
+  var SqlUI = DSL.SqlUI = {
+    btn: function (label, cls, onClick) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = cls === "bug" ? "case-pill bug-btn" : (cls === "run" ? "run-custom-btn" : "case-pill");
+      b.textContent = label;
+      b.addEventListener("click", function () { if (onClick) onClick(b); });
+      return b;
+    },
+    pipeline: function (steps, activeIdx) {
+      return '<div class="sql-pipeline-bar">' + steps.map(function (s, i) {
+        var cls = i < activeIdx ? "done" : (i === activeIdx ? "active" : "");
+        return '<span class="sql-pipe-pill ' + cls + '">' + esc(s) + '</span>' + (i < steps.length - 1 ? '<span style="color:var(--text-muted)">→</span>' : "");
+      }).join("") + '</div>';
+    },
+    table: function (opts) {
+      // opts: { title, tag, tagKind, wrapClass, cols:[{key,label,type,cls}], rows:[{cls,cells:{},badges:{}}], emptyMsg }
+      var ths = opts.cols.map(function (c) {
+        return '<th class="' + (c.cls || "") + '">' + esc(c.label) + (c.type ? '<span class="col-type">' + esc(c.type) + '</span>' : "") + '</th>';
+      }).join("");
+      var trs = (opts.rows && opts.rows.length) ? opts.rows.map(function (r) {
+        var tds = opts.cols.map(function (c) {
+          var v = r.cells ? r.cells[c.key] : r[c.key];
+          var isNull = v === null || v === undefined || v === "NULL";
+          var cellCls = (r.cellCls && r.cellCls[c.key]) ? r.cellCls[c.key] : (isNull ? "cell-null" : "");
+          var content = isNull ? "NULL" : (r.rawHtml && r.rawHtml[c.key] ? v : esc(v));
+          var badge = (r.badge && r.badge.col === c.key) ? ' <span class="sql-row-badge ' + (r.badge.kind || "") + '">' + esc(r.badge.text) + '</span>' : "";
+          return '<td class="' + cellCls + '">' + content + badge + '</td>';
+        }).join("");
+        return '<tr class="' + (r.cls || "") + '">' + tds + '</tr>';
+      }).join("") : '<tr><td colspan="' + opts.cols.length + '" style="text-align:center;color:var(--text-muted);padding:12px;">' + esc(opts.emptyMsg || "(Empty set)") + '</td></tr>';
+
+      return '<div class="sql-table-wrap ' + (opts.wrapClass || "") + '">' +
+        '<div class="sql-table-cap"><span>📋 ' + esc(opts.title) + '</span>' +
+        (opts.tag ? '<span class="sql-cap-tag ' + (opts.tagKind || "") + '">' + esc(opts.tag) + '</span>' : "") +
+        '</div>' +
+        '<table class="sql-table"><thead><tr>' + ths + '</tr></thead><tbody>' + trs + '</tbody></table>' +
+      '</div>';
+    },
+    cli: function (prompt, lines) {
+      return '<div class="sql-cli-box"><span class="cli-prompt">mysql&gt; </span>' + esc(prompt) + "\n" + lines.map(function (l) {
+        if (l.kind === "err") return '<span class="cli-err">' + esc(l.text) + '</span>';
+        if (l.kind === "ok") return '<span class="cli-ok">' + esc(l.text) + '</span>';
+        return '<span class="cli-dim">' + esc(l.text) + '</span>';
+      }).join("\n") + '</div>';
+    },
+    note: function (left, right) {
+      return '<div class="sql-note"><span>' + left + '</span><span class="mono" style="font-size:11px;color:var(--lavender);font-weight:700;">' + esc(right || "") + '</span></div>';
     }
-    var strip = document.createElement("div");
-    strip.className = "arr-strip";
-    items.forEach(function (it) {
-      var slot = document.createElement("div");
-      slot.className = "arr-slot";
-      var box = document.createElement("div");
-      box.className = "slot-box " + (it.tone || "");
-      box.style.cssText = "min-width:74px;width:auto;padding:0 10px;height:46px;font-size:12.5px;";
-      if (it.flipId) {
-        box.setAttribute("data-flip-id", it.flipId);
-        box.setAttribute("data-ghost-label", it.ghost || it.label);
+  };
+
+  var BASE_STUDENTS = [
+    { id: 1, name: "张伟", dept: "后端", score: 88 },
+    { id: 2, name: "李敏", dept: "前端", score: 76 },
+    { id: 3, name: "张琳", dept: "后端", score: 92 },
+    { id: 4, name: "王浩", dept: "算法", score: 95 },
+    { id: 5, name: "陈雪", dept: "算法", score: 84 },
+    { id: 6, name: "赵雷", dept: "前端", score: 54 }
+  ];
+
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 1-1: CREATE / ALTER TABLE 建表与约束 (ddl-dml/create-table)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["ddl-dml/create-table"] = function (mount, sublab) {
+    var player = new DSL.Player({
+      sublab: sublab,
+      mount: mount,
+      setupToolbar: function (bar, pl) {
+        bar.appendChild(SqlUI.btn("▶ 逐列搭建表结构", "run", function () { pl.setSteps(buildSteps(false), true); }));
+        bar.appendChild(SqlUI.btn("💥 测试 UNIQUE 重复邮箱报错", "bug", function () { pl.setSteps(buildSteps(true), true); }));
+      },
+      renderCanvas: function (st, step, pl) {
+        var html = '<div class="sql-stage">';
+        html += SqlUI.table({
+          title: "表结构: students (InnoDB)",
+          tag: st.tag,
+          tagKind: step.isBug ? "bad" : "ok",
+          wrapClass: step.isBug ? "is-danger" : (st.done ? "is-result" : ""),
+          cols: st.cols,
+          rows: st.rows
+        });
+        html += SqlUI.cli(st.cmd, st.cli);
+        html += '</div>';
+        pl.elCanvas.innerHTML = html;
       }
-      box.textContent = it.label;
-      slot.appendChild(box);
-      if (it.sub) {
-        var sub = document.createElement("div");
-        sub.className = "slot-idx";
-        sub.textContent = it.sub;
-        slot.appendChild(sub);
-      }
-      strip.appendChild(slot);
     });
-    wrap.appendChild(strip);
-    canvas.innerHTML = "";
-    canvas.appendChild(wrap);
-  }
 
-  // ===========================================================================
-  // 01-1: sql-exec/pipeline
-  // ===========================================================================
-  DSL.LABS["sql-exec/pipeline"] = function (mount, sublab) {
-    var rows0 = [
-      { id: 1, dept: "后端", sal: 12000 },
-      { id: 2, dept: "后端", sal: 6000 },
-      { id: 3, dept: "后端", sal: 15000 },
-      { id: 4, dept: "测试", sal: 9000 },
-      { id: 5, dept: "算法", sal: 18000 },
-      { id: 6, dept: "算法", sal: 16000 }
-    ];
-
-    function buildPipeline(bugWhereAgg) {
-      if (bugWhereAgg) {
-        return [{
-          line: 3, skelLine: 2, isBug: true,
-          title: "💥 语法/语义报错：Invalid use of group function in WHERE COUNT(*) >= 2！",
-          detail: "此时引擎正在第 2 步 WHERE 逐行过滤，GROUP BY 还没运行、分组还没产生，哪来的 COUNT(*)？必须放到 HAVING！",
-          vars: { 当前阶段: "2. WHERE", 报错: "Invalid use of group function" },
-          telemetry: { alert: true, text: "⚠ 执行阶段冲突：WHERE 无法访问分组聚合" },
-          state: { rows: rows0.map(function (r) { return { flipId: "r-" + r.id, label: r.dept + ":" + r.sal, sub: "#" + r.id, tone: "focus-rose" }; }), banner: "💥 WHERE 处于第 2 步，早于第 3 步 GROUP BY！" }
-        }];
-      }
-
-      return [
+    function buildSteps(testDup) {
+      var cols = [
+        { key: "id", label: "id", type: "INT PK" },
+        { key: "name", label: "name", type: "VARCHAR(30) NN" },
+        { key: "email", label: "email", type: "UNIQUE" },
+        { key: "dept", label: "dept", type: "DEFAULT '未分配'" },
+        { key: "score", label: "score", type: "DECIMAL(5,2)" }
+      ];
+      var steps = [
         {
           line: 2, skelLine: 2,
-          title: "① FROM employees：装载原始 6 行数据进入执行流",
-          detail: "SQL 第一步永远是确定数据源表。",
-          vars: { 阶段: "1. FROM", 行数: 6 },
-          state: { rows: rows0.map(function (r) { return { flipId: "r-" + r.id, label: r.dept + ":" + r.sal, sub: "#" + r.id, tone: "focus-lav" }; }), banner: "阶段 ① FROM 载入全表 6 行" }
-        },
-        {
-          line: 3, skelLine: 2,
-          title: "② WHERE salary >= 8000：在分组前提前淘汰 #2 (6000)",
-          detail: "#2 行被当场过滤弹出！越早过滤，后续 GROUP BY 要处理的数据越少。",
-          vars: { 阶段: "2. WHERE", 淘汰: "#2 (6000)", 剩余: 5 },
-          state: { rows: rows0.filter(function (r) { return r.sal >= 8000; }).map(function (r) { return { flipId: "r-" + r.id, label: r.dept + ":" + r.sal, sub: "#" + r.id, tone: "focus-lime" }; }), banner: "阶段 ② WHERE 过滤掉 < 8000 的行" }
-        },
-        {
-          line: 4, skelLine: 2,
-          title: "③ GROUP BY dept：按部门聚合成 3 个分组桶",
-          detail: "后端(2人)、算法(2人)、测试(1人)。",
-          vars: { 阶段: "3. GROUP BY", 分组数: 3 },
+          title: "定义自增主键 id 与非空姓名 name",
+          detail: "id 作为 PRIMARY KEY AUTO_INCREMENT 保证每行唯一标识；name 加 NOT NULL 杜绝空姓名。",
+          vars: { cols: 2, PK: "id" },
           state: {
-            rows: [
-              { flipId: "g-be", label: "后端 (2)", sub: "组1", tone: "focus-lav" },
-              { flipId: "g-alg", label: "算法 (2)", sub: "组2", tone: "focus-lav" },
-              { flipId: "g-qa", label: "测试 (1)", sub: "组3", tone: "focus-amber" }
-            ],
-            banner: "阶段 ③ GROUP BY 归并成 3 组"
+            tag: "搭建中 · 2 列",
+            cols: cols.slice(0, 2),
+            rows: [{ cls: "row-new", cells: { id: 1, name: "张伟" } }],
+            cmd: "CREATE TABLE students (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(30) NOT NULL ...);",
+            cli: [{ kind: "dim", text: "→ 主键索引 PRIMARY (id) 已创建，自动从 1 递增" }]
           }
         },
         {
-          line: 5, skelLine: 2,
-          title: "④ HAVING COUNT(*) >= 2：淘汰人数不足 2 的「测试」分组",
-          detail: "HAVING 专职过滤分组后的聚合结果！",
-          vars: { 阶段: "4. HAVING", 淘汰组: "测试 (1)", 剩余组: 2 },
+          line: 4, skelLine: 3,
+          title: "添加 UNIQUE 唯一邮箱与 DEFAULT 默认部门",
+          detail: "email 添加 UNIQUE 防止重复注册；dept 不填值时自动回填默认字符串 '未分配'。",
+          vars: { unique: "email", defaultDept: "未分配" },
           state: {
+            tag: "搭建中 · 4 列",
+            cols: cols.slice(0, 4),
             rows: [
-              { flipId: "g-be", label: "后端 (2)", sub: "通过", tone: "focus-lime" },
-              { flipId: "g-alg", label: "算法 (2)", sub: "通过", tone: "focus-lime" }
+              { cls: "row-match", cells: { id: 1, name: "张伟", email: "zw@lab.cn", dept: "未分配" }, badge: { col: "dept", kind: "ok", text: "默认值" } }
             ],
-            banner: "阶段 ④ HAVING 保留 cnt >= 2 的分组"
+            cmd: "INSERT INTO students (name, email) VALUES ('张伟', 'zw@lab.cn');",
+            cli: [{ kind: "ok", text: "Query OK, 1 row affected (dept 自动填充 '未分配')" }]
           }
         },
         {
-          line: 6, skelLine: 3,
-          title: "⑤ SELECT 投影别名 cnt → ⑥ ORDER BY cnt DESC → ⑦ LIMIT 2",
-          detail: "SELECT 生成别名 cnt 后，ORDER BY 才能合法引用 cnt 排序并输出前 2 条！",
-          vars: { 阶段: "5~7 收官", 输出行数: 2 },
+          line: 6, skelLine: 4,
+          title: "加上 CHECK 分数范围约束 (0~100)",
+          detail: "MySQL 8.0 支持原生 CHECK 约束，超出 0~100 的非法成绩会被数据库直接拦截。",
+          vars: { cols: 5, check: "0..100" },
           state: {
+            tag: "表结构就绪 · 5 列",
+            cols: cols,
             rows: [
-              { flipId: "g-alg", label: "算法 cnt=2", sub: "TOP 1", tone: "focus-lime" },
-              { flipId: "g-be", label: "后端 cnt=2", sub: "TOP 2", tone: "focus-lime" }
+              { cls: "row-match", cells: { id: 1, name: "张伟", email: "zw@lab.cn", dept: "后端", score: "88.00" } }
             ],
-            banner: "✓ SELECT → ORDER BY → LIMIT 完成结果集输出"
+            cmd: "SHOW CREATE TABLE students;",
+            cli: [{ kind: "ok", text: "✓ CHECK (score BETWEEN 0 AND 100) 约束已生效" }]
+          }
+        },
+        {
+          line: 8, skelLine: 4,
+          title: "ALTER TABLE 动态新增 status 状态列",
+          detail: "表建好后业务需要增加字段，用 ALTER TABLE ... ADD COLUMN 无需删表重建，旧行自动获得默认值 1。",
+          vars: { cols: 6, addedCol: "status" },
+          state: {
+            tag: "已新增列 · 6 列",
+            done: true,
+            cols: cols.concat([{ key: "status", label: "status", type: "TINYINT=1", cls: "col-idx" }]),
+            rows: [
+              { cls: "row-new", cells: { id: 1, name: "张伟", email: "zw@lab.cn", dept: "后端", score: "88.00", status: 1 } }
+            ],
+            cmd: "ALTER TABLE students ADD COLUMN status TINYINT DEFAULT 1;",
+            cli: [{ kind: "ok", text: "Query OK, 0 rows affected · 所有历史行 status 默认置 1" }]
           }
         }
       ];
-    }
 
-    var player = new DSL.Player({
-      sublab: sublab, mount: mount,
-      setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill active" data-p="ok">标准 5 步 SQL 流水线</button>' +
-          '<button type="button" class="case-pill bug-btn" data-p="bug">💥 聚合条件写进 WHERE 报错</button>';
-        bar.querySelectorAll("[data-p]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-p]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            pl.setSteps(buildPipeline(btn.getAttribute("data-p") === "bug"), true);
-          });
-        });
-      },
-      renderCanvas: function (st, step, pl) {
-        renderChipsRow(pl.elCanvas, st.rows || [], st.banner);
-      }
-    });
-    player.setSteps(buildPipeline(false), false);
-    return player;
-  };
-
-  // ===========================================================================
-  // 01-2: sql-exec/join
-  // ===========================================================================
-  DSL.LABS["sql-exec/join"] = function (mount, sublab) {
-    function buildJoin(mode) {
-      var left = [{ id: 1, name: "Alice" }, { id: 2, name: "Bob" }, { id: 3, name: "Carol" }];
-      var right = [{ uid: 1, amt: 200 }, { uid: 2, amt: 500 }];
-      var steps = [{
-        line: 3, skelLine: 2,
-        title: "准备左表 users(3行) 与右表 orders(2行) 按 u.id = o.uid 匹配",
-        detail: "注意 #3 Carol 在右表没有任何订单！",
-        vars: { 左表: 3, 右表: 2, 模式: mode },
-        state: {
-          items: [
-            { flipId: "u1", label: "Alice (1↔200)", sub: "匹配", tone: "focus-lav" },
-            { flipId: "u2", label: "Bob (2↔500)", sub: "匹配", tone: "focus-lav" },
-            { flipId: "u3", label: "Carol (3↔?)", sub: "右表无匹配", tone: "focus-amber" }
-          ],
-          banner: "ON u.id = o.uid 探测匹配中..."
-        }
-      }];
-
-      if (mode === "inner") {
+      if (testDup) {
         steps.push({
-          line: 4, skelLine: 2,
-          title: "INNER JOIN 结果：失配的 Carol 被直接踢出结果集！",
-          detail: "内连接只保留两表交集，Carol 触发 Pop 退场。",
-          vars: { 返回行数: 2, 丢弃: "Carol" },
+          line: 4, isBug: true,
+          title: "💥 Duplicate entry：重复 email 被 UNIQUE 拦截！",
+          detail: "再次插入已存在的 'zw@lab.cn' 时，MySQL 唯一约束立即拒绝写入并返回 1062 错误。",
+          vars: { error: "1062", constraint: "UNIQUE email" },
+          telemetry: { alert: true, text: "💥 UNIQUE 约束保护生效：拒绝写入重复邮箱！" },
           state: {
-            items: [
-              { flipId: "u1", label: "Alice | 200", sub: "保留", tone: "focus-lime" },
-              { flipId: "u2", label: "Bob | 500", sub: "保留", tone: "focus-lime" }
+            tag: "约束拦截!",
+            cols: cols.slice(0, 4),
+            rows: [
+              { cells: { id: 1, name: "张伟", email: "zw@lab.cn", dept: "后端" } },
+              { cls: "row-danger", cells: { id: 2, name: "王五", email: "zw@lab.cn", dept: "前端" }, badge: { col: "email", kind: "no", text: "重复!" } }
             ],
-            banner: "INNER JOIN：仅保留交集 2 行"
-          }
-        });
-      } else if (mode === "degrade") {
-        steps.push({
-          line: 5, skelLine: 2, isBug: true,
-          title: "💥 LEFT JOIN 右表过滤写进 WHERE o.amt > 100：Carol 的 NULL 行被杀掉，暗中退化成 INNER JOIN！",
-          detail: "LEFT JOIN 虽先给 Carol 补了 o.amt = NULL，但紧接着 WHERE NULL > 100 为假被淘汰！",
-          vars: { 陷阱: "LEFT JOIN 退化", 剩余: 2 },
-          telemetry: { alert: true, text: "⚠ 语义陷阱：WHERE 过滤掉了左连接补出的 NULL 行" },
-          state: {
-            items: [
-              { flipId: "u1", label: "Alice | 200", sub: "保留", tone: "focus-lav" },
-              { flipId: "u2", label: "Bob | 500", sub: "保留", tone: "focus-lav" }
-            ],
-            banner: "💥 Carol 补出的 NULL 行被 WHERE 意外过滤！"
-          }
-        });
-      } else {
-        steps.push({
-          line: 5, skelLine: 2,
-          title: "LEFT JOIN 保全左表：Carol 右侧自动补 NULL，再由 WHERE o.amount IS NULL 精准筛出！",
-          detail: "左外连接无条件保留左表所有行，未下单用户 Carol 完整浮现。",
-          vars: { 左连接保留: 3, "IS NULL 命中": "Carol" },
-          state: {
-            items: [
-              { flipId: "u1", label: "Alice | 200", sub: "已下单", tone: "focus-lav" },
-              { flipId: "u2", label: "Bob | 500", sub: "已下单", tone: "focus-lav" },
-              { flipId: "u3", label: "Carol | NULL", sub: "★ 未下单命中!", tone: "focus-lime" }
-            ],
-            banner: "✓ LEFT JOIN 为失配行补齐 NULL"
+            cmd: "INSERT INTO students (name, email) VALUES ('王五', 'zw@lab.cn');",
+            cli: [{ kind: "err", text: "ERROR 1062 (23000): Duplicate entry 'zw@lab.cn' for key 'students.email'" }]
           }
         });
       }
       return steps;
     }
 
-    var player = new DSL.Player({
-      sublab: sublab, mount: mount,
-      setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill active" data-j="left">LEFT JOIN 保留左表</button>' +
-          '<button type="button" class="case-pill" data-j="inner">INNER JOIN 取交集</button>' +
-          '<button type="button" class="case-pill bug-btn" data-j="degrade">💥 右表条件误放 WHERE 退化</button>';
-        bar.querySelectorAll("[data-j]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-j]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            pl.setSteps(buildJoin(btn.getAttribute("data-j")), true);
-          });
-        });
-      },
-      renderCanvas: function (st, step, pl) { renderChipsRow(pl.elCanvas, st.items || [], st.banner); }
-    });
-    player.setSteps(buildJoin("left"), false);
+    player.setSteps(buildSteps(false));
     return player;
   };
 
-  // ===========================================================================
-  // 02-1: btree/search (Clustered vs Secondary + Back-to-Table)
-  // ===========================================================================
-  DSL.LABS["btree/search"] = function (mount, sublab) {
-    function buildBTreeSteps(mode) {
-      if (mode === "clustered") {
-        return [
-          {
-            line: 2, skelLine: 1,
-            title: "聚集索引查 id = 25：从根页 [10 | 30] 定位中间子节点",
-            detail: "10 <= 25 < 30，顺页指针进入中间分支页。",
-            vars: { 目标: "id=25", 当前页: "Root", I_O次数: 1 },
-            state: { mode: "clustered", step: 1 }
-          },
-          {
-            line: 2, skelLine: 1,
-            title: "直达聚集索引叶子页：当场取出 id=25 完整行数据（零回表）！",
-            detail: "InnoDB 聚集索引叶子直接存放全列数据，1 棵树即搞定！",
-            vars: { 命中: "(25, Alice, 22)", 回表次数: 0, 总I_O: 2 },
-            state: { mode: "clustered", step: 2 }
-          }
-        ];
-      }
-      if (mode === "covering") {
-        return [
-          {
-            line: 5, skelLine: 2,
-            title: "覆盖索引 SELECT id, age WHERE age = 22：二级索引叶子已包含 (age=22, id=25)",
-            detail: "Using index！不需要再回到聚集索引树读整行，直接返回！",
-            vars: { 查询列: "id, age", 回表次数: "0 (覆盖索引!)" },
-            state: { mode: "secondary", step: 1, cover: true }
-          }
-        ];
-      }
-      return [
-        {
-          line: 6, skelLine: 2,
-          title: "① 先查二级索引 idx_age：叶子页只存着 (age=22 → 主键 id=25)",
-          detail: "SELECT * 还要 name、addr 等列，二级索引里没有！",
-          vars: { 二级索引命中: "age=22 → id=25", 需回表: "是" },
-          state: { mode: "secondary", step: 1, cover: false }
-        },
-        {
-          line: 6, skelLine: 2,
-          title: "② 回表查询！拿着主键 id = 25 再去聚集索引树查出完整行",
-          detail: "两次 B+ 树查找：idx_age 找到主键 → 回聚集索引取整行，这就是“回表”！",
-          vars: { 回表主键: 25, 树查找次数: 2 },
-          telemetry: { alert: true, text: "⚡ 发生 1 次随机回表 I/O (Using index condition)" },
-          state: { mode: "secondary", step: 2, cover: false }
-        }
-      ];
-    }
-
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 1-2: INSERT / UPDATE / DELETE 增删改 (ddl-dml/crud)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["ddl-dml/crud"] = function (mount, sublab) {
     var player = new DSL.Player({
-      sublab: sublab, mount: mount,
+      sublab: sublab,
+      mount: mount,
       setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill active" data-bt="back">二级索引 + 回表 (SELECT *)</button>' +
-          '<button type="button" class="case-pill" data-bt="cover">覆盖索引免回表 (Using index)</button>' +
-          '<button type="button" class="case-pill" data-bt="clus">聚集索引直达 (WHERE id=25)</button>';
-        bar.querySelectorAll("[data-bt]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-bt]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            var m = btn.getAttribute("data-bt");
-            pl.setSteps(buildBTreeSteps(m === "clus" ? "clustered" : m === "cover" ? "covering" : "back"), true);
-          });
-        });
+        bar.appendChild(SqlUI.btn("▶ 正常安全 CRUD 演示", "run", function () { pl.setSteps(buildSteps(false), true); }));
+        bar.appendChild(SqlUI.btn("💥 漏写 WHERE 全表误改灾难", "bug", function () { pl.setSteps(buildSteps(true), true); }));
       },
       renderCanvas: function (st, step, pl) {
-        var svg = SVG.el("svg", { viewBox: "0 0 560 220", class: "lab-svg" });
-        svg.appendChild(SVG.defs());
-
-        // Draw B+Tree 1 (Clustered)
-        var cX = st.mode === "clustered" ? 280 : 410;
-        svg.appendChild(SVG.el("text", { x: cX, y: 18, "text-anchor": "middle", fill: "var(--lavender)", "font-size": "11.5", "font-weight": "800", class: "mono" }, "聚集索引 B+Tree (主键 id → 整行)"));
-        svg.appendChild(SVG.el("rect", { x: cX - 64, y: 30, width: 128, height: 34, rx: 9, fill: "var(--lavender-soft)", stroke: "var(--lavender)", "stroke-width": 2 }));
-        svg.appendChild(SVG.el("text", { x: cX, y: 52, "text-anchor": "middle", fill: "var(--text-main)", "font-size": "12", "font-weight": "800", class: "mono" }, "[ 10 | 30 ]"));
-        svg.appendChild(SVG.el("line", { x1: cX, y1: 64, x2: cX, y2: 124, stroke: st.step === 2 ? "#84CC16" : "var(--border-strong)", "stroke-width": 2.2, class: st.step === 2 ? "svg-flow-edge" : "", "marker-end": st.step === 2 ? "url(#arr-lime)" : "" }));
-
-        var cLeaf = SVG.el("g", { "data-flip-id": "clus-leaf", "data-ghost-label": "Row25" });
-        if (st.step === 2) {
-          cLeaf.appendChild(SVG.el("rect", { x: cX - 88, y: 125, width: 176, height: 50, rx: 12, fill: "none", stroke: "#84CC16", "stroke-width": 1.8, class: "svg-node-halo" }));
-        }
-        cLeaf.appendChild(SVG.el("rect", { x: cX - 84, y: 129, width: 168, height: 42, rx: 10, fill: st.step === 2 ? "var(--lime-soft)" : "var(--bg-card)", stroke: st.step === 2 ? "#84CC16" : "var(--border-strong)", "stroke-width": 2 }));
-        cLeaf.appendChild(SVG.el("text", { x: cX, y: 154, "text-anchor": "middle", fill: "var(--text-main)", "font-size": "11.5", "font-weight": "800", class: "mono" }, "id:25 | Alice | 22岁"));
-        svg.appendChild(cLeaf);
-
-        if (st.mode === "secondary") {
-          var sX = 145;
-          svg.appendChild(SVG.el("text", { x: sX, y: 18, "text-anchor": "middle", fill: "var(--amber)", "font-size": "11.5", "font-weight": "800", class: "mono" }, "二级索引 idx_age (age → id)"));
-          svg.appendChild(SVG.el("rect", { x: sX - 58, y: 30, width: 116, height: 34, rx: 9, fill: "var(--amber-soft)", stroke: "var(--amber)", "stroke-width": 2 }));
-          svg.appendChild(SVG.el("text", { x: sX, y: 52, "text-anchor": "middle", fill: "var(--text-main)", "font-size": "12", "font-weight": "800", class: "mono" }, "[ 18 | 25 ]"));
-          svg.appendChild(SVG.el("line", { x1: sX, y1: 64, x2: sX, y2: 124, stroke: "#84CC16", "stroke-width": 2.2, class: "svg-flow-edge", "marker-end": "url(#arr-lime)" }));
-
-          var sLeaf = SVG.el("g", { "data-flip-id": "sec-leaf" });
-          if (st.step === 1) {
-            sLeaf.appendChild(SVG.el("rect", { x: sX - 78, y: 125, width: 156, height: 50, rx: 12, fill: "none", stroke: st.cover ? "#84CC16" : "var(--amber)", "stroke-width": 1.8, class: "svg-node-halo" }));
-          }
-          sLeaf.appendChild(SVG.el("rect", { x: sX - 74, y: 129, width: 148, height: 42, rx: 10, fill: st.cover ? "var(--lime-soft)" : "var(--amber-soft)", stroke: st.cover ? "#84CC16" : "var(--amber)", "stroke-width": 2 }));
-          sLeaf.appendChild(SVG.el("text", { x: sX, y: 154, "text-anchor": "middle", fill: "var(--text-main)", "font-size": "11.5", "font-weight": "800", class: "mono" }, "age:22 → id:25"));
-          svg.appendChild(sLeaf);
-
-          if (!st.cover && st.step === 2) {
-            svg.appendChild(SVG.el("path", {
-              d: "M " + (sX + 74) + " 150 Q 278 90 " + (cX - 66) + " 50",
-              fill: "none", stroke: "var(--rose)", "stroke-width": 2.6, class: "svg-flow-edge", "marker-end": "url(#arr-rose)"
-            }));
-            svg.appendChild(SVG.el("text", { x: 278, y: 94, "text-anchor": "middle", fill: "var(--rose)", "font-size": "11.5", "font-weight": "900", class: "mono" }, "回表查 id=25!"));
-          }
-        }
-        pl.elCanvas.innerHTML = "";
-        pl.elCanvas.appendChild(svg);
+        var html = '<div class="sql-stage">';
+        html += SqlUI.table({
+          title: "students 实时表数据",
+          tag: st.tag,
+          tagKind: step.isBug ? "bad" : "ok",
+          wrapClass: step.isBug ? "is-danger" : (st.done ? "is-result" : ""),
+          cols: [
+            { key: "id", label: "id", type: "PK" },
+            { key: "name", label: "name" },
+            { key: "dept", label: "dept" },
+            { key: "score", label: "score" }
+          ],
+          rows: st.rows
+        });
+        html += SqlUI.cli(st.cmd, st.cli);
+        html += '</div>';
+        pl.elCanvas.innerHTML = html;
       }
     });
-    player.setSteps(buildBTreeSteps("back"), false);
-    return player;
-  };
 
-  // ===========================================================================
-  // 02-2: btree/split
-  // ===========================================================================
-  DSL.LABS["btree/split"] = function (mount, sublab) {
-    function buildSplit(isUuidBug) {
-      if (isUuidBug) {
+    function buildSteps(disaster) {
+      if (disaster) {
         return [
           {
-            line: 5, skelLine: 1, isBug: true,
-            title: "💥 随机 UUID 插入 Page[1] 满页 (16KB 已满)：强制 50% 页分裂！",
-            detail: "原本紧凑的叶子页被迫裂成两个半空页（填充率跌到 50%），并上推中位数键引起连锁随机写入与索引膨胀！",
-            vars: { 页填充率: "50% (碎片!)", 分裂次数: "+1" },
-            telemetry: { alert: true, text: "⚠ 页分裂触发：Page[1] 拆成 Page[1A] + Page[1B]" },
+            line: 8, isBug: true,
+            title: "💥 漏写 WHERE：全表所有行 score 被一键清零！",
+            detail: "原本只想改 id=2 的同学，忘记加 `WHERE id = 2`，结果 4 条记录无一幸免全部被改成 0！",
+            vars: { affected: 4, danger: "NO WHERE!" },
+            telemetry: { alert: true, text: "💥 生产事故警报：UPDATE 漏写 WHERE 导致全表 4 行被覆盖！" },
             state: {
-              items: [
-                { flipId: "p1a", label: "Page1A: [12, 18]", sub: "50% 碎片", tone: "focus-rose" },
-                { flipId: "p-mid", label: "↑上推 22", sub: "父页分裂", tone: "focus-amber" },
-                { flipId: "p1b", label: "Page1B: [22, 29]", sub: "新裂页", tone: "focus-rose" }
+              tag: "全表被误改!",
+              rows: [
+                { cls: "row-danger", cells: { id: 1, name: "张伟", dept: "后端", score: "88 → 0" }, cellCls: { score: "cell-mod" } },
+                { cls: "row-danger", cells: { id: 2, name: "李敏", dept: "前端", score: "76 → 0" }, cellCls: { score: "cell-mod" } },
+                { cls: "row-danger", cells: { id: 3, name: "张琳", dept: "后端", score: "92 → 0" }, cellCls: { score: "cell-mod" } },
+                { cls: "row-danger", cells: { id: 4, name: "赵雷", dept: "前端", score: "54 → 0" }, cellCls: { score: "cell-mod" } }
               ],
-              banner: "💥 随机主键命中满页中间，引发昂贵页分裂！"
+              cmd: "UPDATE students SET score = 0;   -- 忘记写 WHERE!",
+              cli: [{ kind: "err", text: "Query OK, 4 rows affected! Rows matched: 4  Changed: 4  (全表沦陷!)" }]
             }
           }
         ];
       }
       return [
         {
-          line: 2, skelLine: 1,
-          title: "自增主键 INSERT (40)：直接定位最右侧尾页 Page[2]",
-          detail: "前面已有 Page[1]: [10, 20], Page[2]: [30, 35]。",
-          vars: { 插入主键: 40, 目标页: "Page[2]" },
+          line: 1, skelLine: 1,
+          title: "初始 students 表 (4 行)",
+          detail: "观察初始记录：id=1 张伟、id=2 李敏、id=3 张琳、id=4 赵雷（54 分不及格）。",
+          vars: { rows: 4 },
           state: {
-            items: [
-              { flipId: "pg1", label: "Page1: [10, 20]", sub: "满页稳定", tone: "focus-lav" },
-              { flipId: "pg2", label: "Page2: [30, 35]", sub: "尾页可写", tone: "focus-amber" }
+            tag: "初始状态 · 4 行",
+            rows: [
+              { cells: { id: 1, name: "张伟", dept: "后端", score: 88 } },
+              { cells: { id: 2, name: "李敏", dept: "前端", score: 76 } },
+              { cells: { id: 3, name: "张琳", dept: "后端", score: 92 } },
+              { cells: { id: 4, name: "赵雷", dept: "前端", score: 54 } }
             ],
-            banner: "顺序自增永远追加在最右叶子页"
+            cmd: "SELECT * FROM students;",
+            cli: [{ kind: "dim", text: "4 rows in set (0.00 sec)" }]
           }
         },
         {
           line: 2, skelLine: 1,
-          title: "尾页直接追加 40：零数据搬移，旧页 100% 高填充率保持稳定！",
-          detail: "写满 Page[2] 后再顺序开 Page[3]，绝不会破坏前面已经写满的页。",
-          vars: { Page2: "[30, 35, 40]", 碎片率: "0%" },
+          title: "INSERT INTO 新增 id=5 林可",
+          detail: "新行直接追加进表末尾，字段顺序与 VALUES 值一一对应。",
+          vars: { op: "INSERT", affected: 1 },
           state: {
-            items: [
-              { flipId: "pg1", label: "Page1: [10, 20]", sub: "满页稳定", tone: "focus-lav" },
-              { flipId: "pg2", label: "Page2: [30, 35, 40]", sub: "顺序追加 ✓", tone: "focus-lime" }
+            tag: "新增 1 行 · 共 5 行",
+            rows: [
+              { cells: { id: 1, name: "张伟", dept: "后端", score: 88 } },
+              { cells: { id: 2, name: "李敏", dept: "前端", score: 76 } },
+              { cells: { id: 3, name: "张琳", dept: "后端", score: 92 } },
+              { cells: { id: 4, name: "赵雷", dept: "前端", score: 54 } },
+              { cls: "row-new", cells: { id: 5, name: "林可", dept: "后端", score: 91 }, badge: { col: "name", kind: "new", text: "+NEW" } }
             ],
-            banner: "✓ 自增主键保持顺序追加，几乎零页分裂！"
+            cmd: "INSERT INTO students (id, name, dept, score) VALUES (5, '林可', '后端', 91);",
+            cli: [{ kind: "ok", text: "Query OK, 1 row affected" }]
+          }
+        },
+        {
+          line: 5, skelLine: 2,
+          title: "UPDATE ... WHERE id = 2 精准改写单行",
+          detail: "只有满足 WHERE id = 2 的「李敏」被修改：score 从 76→95，dept 从 前端→算法，其他 4 行纹丝不动！",
+          vars: { op: "UPDATE", affected: 1 },
+          state: {
+            tag: "更新 1 行",
+            rows: [
+              { cells: { id: 1, name: "张伟", dept: "后端", score: 88 } },
+              { cls: "row-match", cells: { id: 2, name: "李敏", dept: "前端→算法", score: "76→95" }, cellCls: { dept: "cell-mod", score: "cell-mod" } },
+              { cells: { id: 3, name: "张琳", dept: "后端", score: 92 } },
+              { cells: { id: 4, name: "赵雷", dept: "前端", score: 54 } },
+              { cells: { id: 5, name: "林可", dept: "后端", score: 91 } }
+            ],
+            cmd: "UPDATE students SET score = 95, dept = '算法' WHERE id = 2;",
+            cli: [{ kind: "ok", text: "Query OK, 1 row affected (Rows matched: 1  Changed: 1)" }]
+          }
+        },
+        {
+          line: 7, skelLine: 3,
+          title: "DELETE ... WHERE score < 60 移除不及格行",
+          detail: "命中 id=4 赵雷（54 分）标记删除并移出表，其余 4 条记录安全保留。",
+          vars: { op: "DELETE", remaining: 4 },
+          telemetry: { alert: false, text: "✓ 安全 CRUD 完毕：每次 UPDATE/DELETE 都带精准 WHERE 条件！" },
+          state: {
+            tag: "删除 1 行 · 剩 4 行",
+            done: true,
+            rows: [
+              { cells: { id: 1, name: "张伟", dept: "后端", score: 88 } },
+              { cells: { id: 2, name: "李敏", dept: "算法", score: 95 } },
+              { cells: { id: 3, name: "张琳", dept: "后端", score: 92 } },
+              { cls: "row-drop", cells: { id: 4, name: "赵雷", dept: "前端", score: 54 }, badge: { col: "score", kind: "no", text: "已删" } },
+              { cells: { id: 5, name: "林可", dept: "后端", score: 91 } }
+            ],
+            cmd: "DELETE FROM students WHERE score < 60;",
+            cli: [{ kind: "ok", text: "Query OK, 1 row affected (id=4 赵雷 已删除)" }]
           }
         }
       ];
     }
 
-    var player = new DSL.Player({
-      sublab: sublab, mount: mount,
-      setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill active" data-s="seq">自增主键顺序追加</button>' +
-          '<button type="button" class="case-pill bug-btn" data-s="uuid">💥 随机 UUID 插入引发页分裂</button>';
-        bar.querySelectorAll("[data-s]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-s]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            pl.setSteps(buildSplit(btn.getAttribute("data-s") === "uuid"), true);
-          });
-        });
-      },
-      renderCanvas: function (st, step, pl) { renderChipsRow(pl.elCanvas, st.items || [], st.banner); }
-    });
-    player.setSteps(buildSplit(false), false);
+    player.setSteps(buildSteps(false));
     return player;
   };
 
-  // ===========================================================================
-  // 03-1: index-opt/leftmost
-  // ===========================================================================
-  DSL.LABS["index-opt/leftmost"] = function (mount, sublab) {
-    function buildLeftmost(mode) {
-      if (mode === "skip") {
-        return [{
-          line: 7, skelLine: 1, isBug: true,
-          title: "💥 跳过首列 a，直接查 WHERE b = 2 AND c = 3：索引彻底失效！",
-          detail: "联合索引先按 a 排序，跳开 a 直接看全表，b 在全局是乱序的！EXPLAIN type 直接退化成 ALL 全表扫描！",
-          vars: { type: "ALL (全表扫描!)", 命中列: "无" },
-          telemetry: { alert: true, text: "⚠ 索引失效！跳过最左列 a 退化为全表扫描" },
-          state: {
-            cols: [
-              { flipId: "ca", label: "a (缺失!)", sub: "最左断档", tone: "focus-rose" },
-              { flipId: "cb", label: "b = 2", sub: "全局无序✗", tone: "focus-rose" },
-              { flipId: "cc", label: "c = 3", sub: "无法走索引✗", tone: "focus-rose" }
-            ],
-            banner: "EXPLAIN type = ALL · 联合索引彻底失效"
-          }
-        }];
-      }
-      if (mode === "range") {
-        return [{
-          line: 5, skelLine: 1,
-          title: "范围阻断：a = 1 (精确) → b > 2 (范围) → c = 3 被阻断无法继续走二分！",
-          detail: "a 命中，b 用上范围扫描；但在 b > 2 的多条记录中 c 已不全局有序，c 无法利用 B+ 树定位。",
-          vars: { type: "range", 索引定位列: "a, b", 阻断列: "c" },
-          state: {
-            cols: [
-              { flipId: "ca", label: "a = 1 ✓", sub: "精确 ref", tone: "focus-lime" },
-              { flipId: "cb", label: "b > 2 ⚠", sub: "范围 range", tone: "focus-amber" },
-              { flipId: "cc", label: "c = 3 ✗", sub: "范围后失序", tone: "focus-rose" }
-            ],
-            banner: "EXPLAIN type = range · 范围查询右侧列 c 停止树定位"
-          }
-        }];
-      }
-      return [{
-        line: 3, skelLine: 1,
-        title: "✅ 完美匹配最左前缀 (a = 1, b = 2, c = 3)：三列全部走上索引定位！",
-        detail: "EXPLAIN type = ref，key_len 拉满，精准直达目标叶子范围。",
-        vars: { type: "ref", 命中列: "a, b, c (全命中)" },
-        state: {
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 2-1: SELECT ... WHERE 条件逐行筛选 (select-basic/where-filter)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["select-basic/where-filter"] = function (mount, sublab) {
+    var player = new DSL.Player({
+      sublab: sublab,
+      mount: mount,
+      setupToolbar: function (bar, pl) {
+        bar.appendChild(SqlUI.btn("dept='后端' AND score>=80 AND LIKE '张%'", "run", function () {
+          pl.setSteps(buildSteps("zhang"), true);
+        }));
+        bar.appendChild(SqlUI.btn("dept IN ('后端','算法')", "", function () {
+          pl.setSteps(buildSteps("in"), true);
+        }));
+        bar.appendChild(SqlUI.btn("score >= 85", "", function () {
+          pl.setSteps(buildSteps("score"), true);
+        }));
+      },
+      renderCanvas: function (st, step, pl) {
+        var html = '<div class="sql-stage">';
+        html += SqlUI.pipeline(["FROM students", "WHERE 逐行判断", "SELECT 输出列"], st.pipeIdx);
+        html += SqlUI.table({
+          title: st.tableTitle || "students",
+          tag: st.tag,
+          tagKind: st.done ? "ok" : "",
+          wrapClass: st.done ? "is-result" : "",
           cols: [
-            { flipId: "ca", label: "a = 1 ✓", sub: "首列命中", tone: "focus-lime" },
-            { flipId: "cb", label: "b = 2 ✓", sub: "次列命中", tone: "focus-lime" },
-            { flipId: "cc", label: "c = 3 ✓", sub: "末列命中", tone: "focus-lime" }
+            { key: "id", label: "id" },
+            { key: "name", label: "name", cls: st.hlName ? "col-hl" : "" },
+            { key: "dept", label: "dept", cls: st.hlDept ? "col-hl" : "" },
+            { key: "score", label: "score", cls: st.hlScore ? "col-hl" : "" }
           ],
-          banner: "EXPLAIN type = ref · 最左前缀全量命中！"
-        }
-      }];
-    }
-
-    var player = new DSL.Player({
-      sublab: sublab, mount: mount,
-      setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill active" data-lm="full">全命中 a=1 &amp; b=2 &amp; c=3</button>' +
-          '<button type="button" class="case-pill" data-lm="range">范围阻断 a=1 &amp; b&gt;2 &amp; c=3</button>' +
-          '<button type="button" class="case-pill bug-btn" data-lm="skip">💥 跳首列 b=2 &amp; c=3 失效</button>';
-        bar.querySelectorAll("[data-lm]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-lm]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            pl.setSteps(buildLeftmost(btn.getAttribute("data-lm")), false);
-          });
+          rows: st.rows
         });
-      },
-      renderCanvas: function (st, step, pl) { renderChipsRow(pl.elCanvas, st.cols || [], st.banner); }
-    });
-    player.setSteps(buildLeftmost("full"), false);
-    return player;
-  };
-
-  // ===========================================================================
-  // 03-2: index-opt/covering (ICP)
-  // ===========================================================================
-  DSL.LABS["index-opt/covering"] = function (mount, sublab) {
-    function buildICP(useICP) {
-      if (!useICP) {
-        return [{
-          line: 4, skelLine: 1, isBug: true,
-          title: "💥 无 ICP：仅靠 name LIKE '张%' 把 3 个候选人全回表，Server 层才扔掉 age!=20！",
-          detail: "白白多做了 2 次昂贵的聚簇索引随机回表 I/O。",
-          vars: { 回表次数: 3, 最终保留: 1, 浪费I_O: 2 },
-          telemetry: { alert: true, text: "⚠ 无 ICP：发生 3 次盲目回表" },
-          state: {
-            items: [
-              { flipId: "z1", label: "张伟,20 → 回表✓", sub: "命中", tone: "focus-lime" },
-              { flipId: "z2", label: "张敏,31 → 回表✗", sub: "浪费回表", tone: "focus-rose" },
-              { flipId: "z3", label: "张磊,28 → 回表✗", sub: "浪费回表", tone: "focus-rose" }
-            ],
-            banner: "无 ICP：3 条姓张全回表"
-          }
-        }];
+        html += SqlUI.cli(st.cmd, st.cli);
+        html += '</div>';
+        pl.elCanvas.innerHTML = html;
       }
-      return [{
-        line: 5, skelLine: 1,
-        title: "✅ 开启 ICP 索引下推：存储引擎在索引叶子直接筛掉 age!=20，仅回表 1 次！",
-        detail: "EXPLAIN Extra 显示 Using index condition，回表次数从 3 次砍到 1 次！",
-        vars: { 回表次数: "1 (立减 67%!)", Extra: "Using index condition" },
-        state: {
-          items: [
-            { flipId: "z1", label: "张伟,20 → 仅此回表✓", sub: "引擎放行", tone: "focus-lime" }
-          ],
-          banner: "✓ ICP 在存储引擎层直接拦截淘汰张敏、张磊"
+    });
+
+    function buildSteps(mode) {
+      if (mode === "in") {
+        var r1 = BASE_STUDENTS.map(function (s) {
+          var ok = s.dept === "后端" || s.dept === "算法";
+          return { cls: ok ? "row-match" : "row-drop", cells: s, badge: { col: "dept", kind: ok ? "ok" : "no", text: ok ? "命中" : "排除" } };
+        });
+        return [
+          {
+            line: 2, skelLine: 1,
+            title: "FROM students 读取全部 6 行原始数据",
+            detail: "首先将整张 students 表加载为待筛选的输入行集合。",
+            vars: { total: 6 },
+            state: { pipeIdx: 0, tableTitle: "students (原始全表)", tag: "6 行", rows: BASE_STUDENTS.map(function (s) { return { cells: s }; }), cmd: "SELECT id, name, dept, score FROM students;", cli: [{ kind: "dim", text: "准备执行 WHERE dept IN ('后端', '算法')..." }] }
+          },
+          {
+            line: 3, skelLine: 2,
+            title: "WHERE dept IN ('后端', '算法') 筛选出 4 行",
+            detail: "「后端」和「算法」两类部门行亮起绿灯保留；2 名「前端」同学被划线剔除。",
+            vars: { matched: 4, dropped: 2 },
+            state: { pipeIdx: 1, hlDept: true, tableTitle: "WHERE 逐行判定结果", tag: "保留 4 / 6", rows: r1, cmd: "WHERE dept IN ('后端', '算法')", cli: [{ kind: "ok", text: "✓ 4 行满足条件，2 行被过滤" }] }
+          },
+          {
+            line: 1, skelLine: 2,
+            title: "SELECT 输出最终结果集 (4 rows)",
+            detail: "最终只返回通过 WHERE 的 4 条记录给客户端。",
+            vars: { resultRows: 4 },
+            state: { pipeIdx: 2, done: true, tableTitle: "查询结果集 Result Set", tag: "4 rows", rows: r1.filter(function (x) { return x.cls === "row-match"; }), cmd: "SELECT id, name, dept, score FROM students WHERE dept IN ('后端','算法');", cli: [{ kind: "ok", text: "4 rows in set (0.00 sec)" }] }
+          }
+        ];
+      }
+      if (mode === "score") {
+        var r2 = BASE_STUDENTS.map(function (s) {
+          var ok = s.score >= 85;
+          return { cls: ok ? "row-match" : "row-drop", cells: s, badge: { col: "score", kind: ok ? "ok" : "no", text: ok ? "≥85" : "<85" } };
+        });
+        return [
+          {
+            line: 4, skelLine: 2,
+            title: "WHERE score >= 85 逐行比较成绩",
+            detail: "张伟(88)、张琳(92)、王浩(95) 满足 >=85 保留；其余 3 行低于 85 剔除。",
+            vars: { matched: 3, dropped: 3 },
+            state: { pipeIdx: 1, hlScore: true, tableTitle: "WHERE score >= 85 判定", tag: "保留 3 / 6", rows: r2, cmd: "SELECT id, name, dept, score FROM students WHERE score >= 85;", cli: [{ kind: "ok", text: "3 rows in set (0.00 sec)" }] }
+          }
+        ];
+      }
+      // Default: zhang + backend + >=80
+      return [
+        {
+          line: 2, skelLine: 1,
+          title: "1. FROM students：读入全部 6 行数据",
+          detail: "执行任何 SELECT 都从 FROM 表名开始，表里目前有 6 位不同部门与分数的学生。",
+          vars: { step: "FROM", rows: 6 },
+          state: { pipeIdx: 0, tableTitle: "students (原始 6 行)", tag: "6 行", rows: BASE_STUDENTS.map(function (s) { return { cells: s }; }), cmd: "FROM students", cli: [{ kind: "dim", text: "共读入 6 行待逐条检验 WHERE 条件" }] }
+        },
+        {
+          line: 3, skelLine: 2,
+          title: "2. WHERE 条件①：dept = '后端'",
+          detail: "只有 id=1 张伟、id=3 张琳是后端部门；其余 4 人不满足直接置灰划掉。",
+          vars: { cond: "dept='后端'", pass: 2 },
+          state: {
+            pipeIdx: 1, hlDept: true, tableTitle: "过滤①: dept = '后端'", tag: "剩 2 / 6",
+            rows: BASE_STUDENTS.map(function (s) {
+              var ok = s.dept === "后端";
+              return { cls: ok ? "row-scan" : "row-drop", cells: s, badge: { col: "dept", kind: ok ? "ok" : "no", text: ok ? "✓ 后端" : "排除" } };
+            }),
+            cmd: "WHERE dept = '后端'",
+            cli: [{ kind: "dim", text: "筛掉 4 行非后端学生，剩 id=1, 3 继续检查" }]
+          }
+        },
+        {
+          line: 4, skelLine: 2,
+          title: "3. WHERE 条件② & ③：score >= 80 AND name LIKE '张%'",
+          detail: "id=1 张伟(88) 和 id=3 张琳(92) 不仅分数 ≥80，而且都姓张（匹配 '张%'）！两行全部亮绿通过。",
+          vars: { matched: 2, pattern: "张%" },
+          state: {
+            pipeIdx: 1, hlName: true, hlScore: true, tableTitle: "过滤②③: score>=80 AND name LIKE '张%'", tag: "命中 2 行",
+            rows: BASE_STUDENTS.map(function (s) {
+              var ok = s.dept === "后端" && s.score >= 80 && s.name.indexOf("张") === 0;
+              return { cls: ok ? "row-match" : "row-drop", cells: s, badge: { col: "name", kind: ok ? "ok" : "no", text: ok ? "保留" : "排除" } };
+            }),
+            cmd: "WHERE dept = '后端' AND score >= 80 AND name LIKE '张%';",
+            cli: [{ kind: "ok", text: "✓ 两行同时满足全部 AND 条件！" }]
+          }
+        },
+        {
+          line: 1, skelLine: 1,
+          title: "4. SELECT 输出最终 2 行结果集",
+          detail: "MySQL 把通过全部筛选的 2 条完整记录整理成结果表格返回给你。",
+          vars: { returned: 2 },
+          telemetry: { alert: false, text: "✓ 2 rows in set — 每一行去留都清晰可见！" },
+          state: {
+            pipeIdx: 2, done: true, tableTitle: "最终结果集 Result Set", tag: "2 rows in set",
+            rows: BASE_STUDENTS.filter(function (s) { return s.dept === "后端"; }).map(function (s) { return { cls: "row-match", cells: s }; }),
+            cmd: "SELECT id, name, dept, score FROM students WHERE dept='后端' AND score>=80 AND name LIKE '张%';",
+            cli: [{ kind: "ok", text: "2 rows in set (0.00 sec)" }]
+          }
         }
-      }];
+      ];
     }
 
-    var player = new DSL.Player({
-      sublab: sublab, mount: mount,
-      setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill active" data-icp="on">开启 ICP (Using index condition)</button>' +
-          '<button type="button" class="case-pill bug-btn" data-icp="off">💥 关闭 ICP (盲目回表)</button>';
-        bar.querySelectorAll("[data-icp]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-icp]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            pl.setSteps(buildICP(btn.getAttribute("data-icp") === "on"), true);
-          });
-        });
-      },
-      renderCanvas: function (st, step, pl) { renderChipsRow(pl.elCanvas, st.items || [], st.banner); }
-    });
-    player.setSteps(buildICP(true), false);
+    player.setSteps(buildSteps("zhang"));
     return player;
   };
 
-  // ===========================================================================
-  // 04-1: wal-log/wal
-  // ===========================================================================
-  DSL.LABS["wal-log/wal"] = function (mount, sublab) {
-    function buildWAL(crashDemo) {
-      var steps = [
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 2-2: ORDER BY 排序与 LIMIT 分页 (select-basic/order-limit)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["select-basic/order-limit"] = function (mount, sublab) {
+    var player = new DSL.Player({
+      sublab: sublab,
+      mount: mount,
+      setupToolbar: function (bar, pl) {
+        bar.appendChild(SqlUI.btn("LIMIT 1, 2 (跳过1取2)", "run", function () { pl.setSteps(buildSteps(1, 2), true); }));
+        bar.appendChild(SqlUI.btn("LIMIT 0, 3 (第1页TOP3)", "", function () { pl.setSteps(buildSteps(0, 3), true); }));
+        bar.appendChild(SqlUI.btn("LIMIT 3, 2 (第2页)", "", function () { pl.setSteps(buildSteps(3, 2), true); }));
+      },
+      renderCanvas: function (st, step, pl) {
+        var html = '<div class="sql-stage">';
+        html += SqlUI.pipeline(["FROM", "WHERE score>=70", "ORDER BY score DESC", "LIMIT " + st.off + ", " + st.cnt], st.pipeIdx);
+        html += SqlUI.table({
+          title: st.title,
+          tag: st.tag,
+          tagKind: st.done ? "ok" : "",
+          wrapClass: st.done ? "is-result" : "",
+          cols: [
+            { key: "pos", label: "位次" },
+            { key: "id", label: "id" },
+            { key: "name", label: "name" },
+            { key: "dept", label: "dept" },
+            { key: "score", label: "score", cls: st.pipeIdx >= 2 ? "col-idx" : "" }
+          ],
+          rows: st.rows
+        });
+        html += SqlUI.cli(st.cmd, st.cli);
+        html += '</div>';
+        pl.elCanvas.innerHTML = html;
+      }
+    });
+
+    function buildSteps(off, cnt) {
+      var passed = BASE_STUDENTS.filter(function (s) { return s.score >= 70; });
+      var sorted = passed.slice().sort(function (a, b) { return b.score - a.score || a.id - b.id; });
+      return [
         {
           line: 3, skelLine: 1,
-          title: "① 修改内存 Buffer Pool 数据页：bal 1000 → 900（标记为脏页 Dirty Page）",
-          detail: "此时磁盘 .ibd 数据页还是旧值 1000，随机刷盘太慢，先放内存！",
-          vars: { 内存脏页: 900, 磁盘ibd: 1000 },
+          title: "1. WHERE score >= 70：剔除赵雷 (54 分)",
+          detail: "先过滤不及格行，剩下 5 条记录进入排序阶段。",
+          vars: { remaining: 5, dropped: "赵雷(54)" },
           state: {
-            items: [
-              { flipId: "bp", label: "BufferPool: 900", sub: "内存脏页", tone: "focus-amber" },
-              { flipId: "rd", label: "RedoLog: (待写)", sub: "顺序日志", tone: "" },
-              { flipId: "dk", label: "磁盘 .ibd: 1000", sub: "旧值未刷", tone: "focus-lav" }
-            ],
-            banner: "第 1 步：只改内存页，避免随机磁盘写"
+            off: off, cnt: cnt, pipeIdx: 1, title: "WHERE score >= 70 过滤后", tag: "剩 5 / 6",
+            rows: BASE_STUDENTS.map(function (s, i) {
+              var ok = s.score >= 70;
+              return { cls: ok ? "" : "row-drop", cells: Object.assign({ pos: i + 1 }, s), badge: ok ? null : { col: "score", kind: "no", text: "<70 排除" } };
+            }),
+            cmd: "WHERE score >= 70",
+            cli: [{ kind: "dim", text: "排除 1 行 (赵雷 54 分)，其余 5 行待排序" }]
           }
         },
         {
-          line: 4, skelLine: 1,
-          title: "② COMMIT 时顺序追加 Redo Log 并 fsync 落盘！",
-          detail: "顺序写盘极快！只要 Redo Log 落盘成功，事务立刻返回 COMMITTED！",
-          vars: { RedoLog: "id=1,bal=900 (已落盘)", 返回: "COMMIT OK" },
+          line: 4, skelLine: 2,
+          title: "2. ORDER BY score DESC, id ASC：按分数从高到低重排",
+          detail: "5 条记录按 score 降序排列：王浩(95) → 张琳(92) → 张伟(88) → 陈雪(84) → 李敏(76)。",
+          vars: { order: "score DESC" },
           state: {
-            items: [
-              { flipId: "bp", label: "BufferPool: 900", sub: "脏页(未刷)", tone: "focus-amber" },
-              { flipId: "rd", label: "RedoLog: 900 ✓", sub: "磁盘持久", tone: "focus-lime" },
-              { flipId: "dk", label: "磁盘 .ibd: 1000", sub: "后台异步刷", tone: "focus-lav" }
-            ],
-            banner: "第 2 步：WAL 顺序日志落盘，ACID 持久性已获保证！"
+            off: off, cnt: cnt, pipeIdx: 2, title: "ORDER BY 排序完成 (前 5 名)", tag: "已降序",
+            rows: sorted.map(function (s, i) {
+              return { cls: "row-scan", cells: Object.assign({ pos: "#" + (i + 1) }, s) };
+            }),
+            cmd: "ORDER BY score DESC, id ASC",
+            cli: [{ kind: "dim", text: "已排好序，准备用 LIMIT " + off + ", " + cnt + " 截取分页窗口" }]
+          }
+        },
+        {
+          line: 5, skelLine: 3,
+          title: "3. LIMIT " + off + ", " + cnt + "：跳过前 " + off + " 行，取接下来 " + cnt + " 行",
+          detail: "亮绿色行就是最终返回的分页窗口，前面被跳过和后面超出的行都会被丢弃。",
+          vars: { offset: off, count: cnt },
+          telemetry: { alert: false, text: "✓ LIMIT " + off + ", " + cnt + " 精准截取第 " + (off + 1) + "~" + Math.min(sorted.length, off + cnt) + " 名！" },
+          state: {
+            off: off, cnt: cnt, pipeIdx: 3, done: true, title: "LIMIT " + off + ", " + cnt + " 分页截取窗口", tag: "返回 " + cnt + " 行",
+            rows: sorted.map(function (s, i) {
+              var inWin = i >= off && i < off + cnt;
+              var lbl = i < off ? "跳过" : (inWin ? "输出" : "截断");
+              return { cls: inWin ? "row-match" : "row-drop", cells: Object.assign({ pos: "#" + (i + 1) }, s), badge: { col: "pos", kind: inWin ? "ok" : "no", text: lbl } };
+            }),
+            cmd: "SELECT id, name, dept, score FROM students WHERE score >= 70 ORDER BY score DESC LIMIT " + off + ", " + cnt + ";",
+            cli: [{ kind: "ok", text: Math.min(cnt, Math.max(0, sorted.length - off)) + " rows in set (0.00 sec)" }]
           }
         }
       ];
-
-      if (crashDemo) {
-        steps.push({
-          line: 5, skelLine: 1, isBug: true,
-          title: "⚡ 模拟突然断电重启：内存 Buffer Pool 脏页瞬间清零丢失！",
-          detail: "内存里还没来得及刷盘的 900 没了，磁盘 .ibd 还是 1000……别慌！看 Redo Log 怎么救场！",
-          vars: { 内存状态: "断电清零!", 磁盘Redo: "完好" },
-          telemetry: { alert: true, text: "⚡ 突发断电！正在扫描磁盘 Redo Log 崩溃恢复..." },
-          state: {
-            items: [
-              { flipId: "rd", label: "RedoLog: 900 ✓", sub: "磁盘完好", tone: "focus-lime" },
-              { flipId: "dk", label: "磁盘 .ibd: 1000", sub: "待重放恢复", tone: "focus-rose" }
-            ],
-            banner: "断电重启瞬间：内存脏页已丢，Redo Log 幸存！"
-          }
-        });
-        steps.push({
-          line: 5, skelLine: 1,
-          title: "✓ 崩溃恢复成功：InnoDB 重放磁盘 Redo Log，将 900 恢复进新 Buffer Pool！",
-          detail: "已提交事务一分钱都没丢，这就是 WAL 的力量！",
-          vars: { 恢复后数据: 900, 丢失事务: 0 },
-          state: {
-            items: [
-              { flipId: "bp", label: "新BufferPool: 900", sub: "已重放恢复!", tone: "focus-lime" },
-              { flipId: "rd", label: "RedoLog: 900 ✓", sub: "持久依据", tone: "focus-lime" },
-              { flipId: "dk", label: "磁盘 .ibd: 900", sub: "最终同步", tone: "focus-lime" }
-            ],
-            banner: "✓ Redo 重放完毕，断电零数据丢失！"
-          }
-        });
-      }
-      return steps;
     }
 
-    var player = new DSL.Player({
-      sublab: sublab, mount: mount,
-      setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill active" data-w="crash">⚡ WAL 正常提交 + 模拟断电重放恢复</button>' +
-          '<button type="button" class="case-pill" data-w="norm">标准提交两步曲</button>';
-        bar.querySelectorAll("[data-w]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-w]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            pl.setSteps(buildWAL(btn.getAttribute("data-w") === "crash"), true);
-          });
-        });
-      },
-      renderCanvas: function (st, step, pl) { renderChipsRow(pl.elCanvas, st.items || [], st.banner); }
-    });
-    player.setSteps(buildWAL(true), false);
+    player.setSteps(buildSteps(1, 2));
     return player;
   };
 
-  // ===========================================================================
-  // 04-2: wal-log/two-phase
-  // ===========================================================================
-  DSL.LABS["wal-log/two-phase"] = function (mount, sublab) {
-    function build2PC(crashAt) {
-      var steps = [
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 3-1: GROUP BY 分组桶与聚合函数 (group-agg/group-by)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["group-agg/group-by"] = function (mount, sublab) {
+    var player = new DSL.Player({
+      sublab: sublab,
+      mount: mount,
+      setupToolbar: function (bar, pl) {
+        bar.appendChild(SqlUI.btn("▶ 分桶聚合演示", "run", function () { pl.setSteps(buildSteps(), true); }));
+      },
+      renderCanvas: function (st, step, pl) {
+        var html = '<div class="sql-stage">';
+        html += SqlUI.pipeline(["FROM students", "GROUP BY dept (分桶)", "COUNT / AVG / MAX", "ORDER BY avg_score DESC"], st.pipeIdx);
+        if (st.phase === "raw") {
+          html += SqlUI.table({
+            title: "students (原始明细 6 行)", tag: "未分组",
+            cols: [{ key: "id", label: "id" }, { key: "name", label: "name" }, { key: "dept", label: "dept", cls: "col-hl" }, { key: "score", label: "score" }],
+            rows: BASE_STUDENTS.map(function (s) { return { cells: s }; })
+          });
+        } else if (st.phase === "buckets") {
+          html += '<div class="sql-buckets">' + st.buckets.map(function (b) {
+            return '<div class="sql-bucket bucket-pass">' +
+              '<div class="sql-bucket-head"><span>dept = \'' + esc(b.dept) + '\'</span><span>' + b.members.length + ' 人</span></div>' +
+              '<table class="sql-table"><tbody>' + b.members.map(function (m) {
+                return '<tr><td>' + esc(m.name) + '</td><td style="text-align:right;font-weight:700;">' + m.score + ' 分</td></tr>';
+              }).join("") + '</tbody></table>' +
+              '<div class="sql-bucket-foot">' + esc(b.summary) + '</div>' +
+            '</div>';
+          }).join("") + '</div>';
+        } else {
+          html += SqlUI.table({
+            title: "GROUP BY 最终聚合结果表", tag: "3 rows in set", tagKind: "ok", wrapClass: "is-result",
+            cols: [{ key: "dept", label: "dept" }, { key: "cnt", label: "COUNT(*) AS cnt" }, { key: "avg", label: "AVG(score)" }, { key: "max", label: "MAX(score)" }],
+            rows: st.resultRows
+          });
+        }
+        html += SqlUI.cli(st.cmd, st.cli);
+        html += '</div>';
+        pl.elCanvas.innerHTML = html;
+      }
+    });
+
+    function buildSteps() {
+      return [
         {
-          line: 2, skelLine: 1,
-          title: "阶段 1 (Prepare)：写入 Redo Log (xid=9001) 并标记为 PREPARE 状态",
-          detail: "此时事务尚未真正提交，等着 Server 层写完 Binlog。",
-          vars: { Redo: "PREPARE (xid=9001)", Binlog: "空" },
+          line: 5, skelLine: 1,
+          title: "1. FROM students：读入 6 行原始明细",
+          detail: "这 6 名学生分散在「后端」「算法」「前端」3 个部门中，接下来按 dept 列归桶。",
+          vars: { rows: 6, depts: 3 },
+          state: { pipeIdx: 0, phase: "raw", cmd: "SELECT dept, score FROM students;", cli: [{ kind: "dim", text: "准备按 dept 列的值分成 3 个独立分组桶" }] }
+        },
+        {
+          line: 6, skelLine: 1,
+          title: "2. GROUP BY dept：把相同的 dept 装进同一只桶",
+          detail: "算法桶(王浩 95, 陈雪 84)、后端桶(张伟 88, 张琳 92)、前端桶(李敏 76, 赵雷 54)。",
+          vars: { buckets: 3 },
           state: {
-            items: [
-              { flipId: "r", label: "Redo: PREPARE", sub: "xid=9001", tone: "focus-amber" },
-              { flipId: "b", label: "Binlog: 未写入", sub: "等待中", tone: "" }
+            pipeIdx: 1, phase: "buckets",
+            buckets: [
+              { dept: "后端", members: [{ name: "张伟", score: 88 }, { name: "张琳", score: 92 }], summary: "等待聚合计算..." },
+              { dept: "算法", members: [{ name: "王浩", score: 95 }, { name: "陈雪", score: 84 }], summary: "等待聚合计算..." },
+              { dept: "前端", members: [{ name: "李敏", score: 76 }, { name: "赵雷", score: 54 }], summary: "等待聚合计算..." }
             ],
-            banner: "2PC 阶段 ①：Redo 进入 PREPARE"
+            cmd: "GROUP BY dept",
+            cli: [{ kind: "dim", text: "6 条明细已归类到 3 个 dept 分组桶中" }]
+          }
+        },
+        {
+          line: 3, skelLine: 2,
+          title: "3. 每只桶内部各自算出 COUNT(*) / AVG / MAX",
+          detail: "后端 AVG=(88+92)/2=90.0；算法 AVG=(95+84)/2=89.5；前端 AVG=(76+54)/2=65.0。",
+          vars: { agg: "COUNT, AVG, MAX" },
+          state: {
+            pipeIdx: 2, phase: "buckets",
+            buckets: [
+              { dept: "后端", members: [{ name: "张伟", score: 88 }, { name: "张琳", score: 92 }], summary: "cnt=2 | avg=90.0 | max=92" },
+              { dept: "算法", members: [{ name: "王浩", score: 95 }, { name: "陈雪", score: 84 }], summary: "cnt=2 | avg=89.5 | max=95" },
+              { dept: "前端", members: [{ name: "李敏", score: 76 }, { name: "赵雷", score: 54 }], summary: "cnt=2 | avg=65.0 | max=76" }
+            ],
+            cmd: "SELECT dept, COUNT(*), ROUND(AVG(score),1), MAX(score)",
+            cli: [{ kind: "ok", text: "✓ 每个分组桶已浓缩成 1 条聚合统计值" }]
+          }
+        },
+        {
+          line: 7, skelLine: 2,
+          title: "4. ORDER BY avg_score DESC 输出最终 3 行",
+          detail: "后端(90.0) 排第一，算法(89.5) 第二，前端(65.0) 第三。",
+          vars: { resultRows: 3 },
+          telemetry: { alert: false, text: "✓ 6 行明细通过 GROUP BY 浓缩为 3 行部门汇总报表！" },
+          state: {
+            pipeIdx: 3, phase: "final",
+            resultRows: [
+              { cls: "row-match", cells: { dept: "后端", cnt: 2, avg: "90.0", max: 92 } },
+              { cls: "row-match", cells: { dept: "算法", cnt: 2, avg: "89.5", max: 95 } },
+              { cells: { dept: "前端", cnt: 2, avg: "65.0", max: 76 } }
+            ],
+            cmd: "SELECT dept, COUNT(*) cnt, ROUND(AVG(score),1) avg_score, MAX(score) FROM students GROUP BY dept ORDER BY avg_score DESC;",
+            cli: [{ kind: "ok", text: "3 rows in set (0.00 sec)" }]
           }
         }
       ];
-
-      if (crashAt === "beforeBinlog") {
-        steps.push({
-          line: 3, skelLine: 1, isBug: true,
-          title: "⚡ Binlog 尚未落盘前断电！重启仲裁：Redo 是 PREPARE 且 Binlog 缺失 → 自动回滚！",
-          detail: "从库也没收到 Binlog，主库也回滚掉——主从数据 100% 保持一致！",
-          vars: { 仲裁结果: "ROLLBACK", 主从一致性: "一致 ✓" },
-          telemetry: { alert: true, text: "⚡ Binlog 缺失，Redo PREPARE 事务安全回滚" },
-          state: {
-            items: [
-              { flipId: "r", label: "Redo: 回滚丢弃", sub: "无 Binlog", tone: "focus-rose" },
-              { flipId: "b", label: "Binlog: 缺失", sub: "从库无记录", tone: "focus-lav" }
-            ],
-            banner: "仲裁结果：Binlog 未写完 → 主库自动回滚，主从一致！"
-          }
-        });
-        return steps;
-      }
-
-      steps.push({
-        line: 4, skelLine: 1,
-        title: "阶段 2 (Binlog)：Server 层写入完整 Binlog (xid=9001) 并 fsync 落盘",
-        detail: "此刻哪怕断电，重启看到 Redo PREPARE + Binlog 完整，也会自动补提交！",
-        vars: { Redo: "PREPARE", Binlog: "已落盘 (xid=9001)" },
-        state: {
-          items: [
-            { flipId: "r", label: "Redo: PREPARE", sub: "xid=9001", tone: "focus-amber" },
-            { flipId: "b", label: "Binlog: 已落盘 ✓", sub: "xid=9001", tone: "focus-lime" }
-          ],
-          banner: "2PC 阶段 ②：Binlog 完整落盘"
-        }
-      });
-
-      steps.push({
-        line: 6, skelLine: 1,
-        title: "阶段 3 (Commit)：把 Redo Log 标记改写为 COMMIT，两份日志完美对齐！",
-        detail: "主库崩溃恢复与从库 Binlog 同步再也不会发生撕裂。",
-        vars: { Redo: "COMMIT ✓", Binlog: "COMMIT ✓" },
-        state: {
-          items: [
-            { flipId: "r", label: "Redo: COMMIT ✓", sub: "xid=9001", tone: "focus-lime" },
-            { flipId: "b", label: "Binlog: COMMIT ✓", sub: "xid=9001", tone: "focus-lime" }
-          ],
-          banner: "✓ 两阶段提交完成：Redo 与 Binlog 状态严丝合缝"
-        }
-      });
-      return steps;
     }
 
+    player.setSteps(buildSteps());
+    return player;
+  };
+
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 3-2: WHERE vs HAVING 执行顺序对比 (group-agg/having-vs-where)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["group-agg/having-vs-where"] = function (mount, sublab) {
     var player = new DSL.Player({
-      sublab: sublab, mount: mount,
+      sublab: sublab,
+      mount: mount,
       setupToolbar: function (bar, pl) {
-        bar.innerHTML =
-          '<button type="button" class="case-pill active" data-pc="ok">完整 2PC 提交三步</button>' +
-          '<button type="button" class="case-pill bug-btn" data-pc="before">⚡ Binlog 落盘前崩溃仲裁</button>';
-        bar.querySelectorAll("[data-pc]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            bar.querySelectorAll("[data-pc]").forEach(function (b) { b.classList.toggle("active", b === btn); });
-            pl.setSteps(build2PC(btn.getAttribute("data-pc") === "before" ? "beforeBinlog" : "ok"), true);
-          });
-        });
+        bar.appendChild(SqlUI.btn("▶ 分步透视双闸过滤", "run", function () { pl.setSteps(buildSteps(), true); }));
       },
-      renderCanvas: function (st, step, pl) { renderChipsRow(pl.elCanvas, st.items || [], st.banner); }
+      renderCanvas: function (st, step, pl) {
+        var html = '<div class="sql-stage">';
+        html += SqlUI.pipeline(["FROM", "WHERE score>=70 (筛行)", "GROUP BY dept", "HAVING cnt>=2 & avg>=85 (筛组)"], st.pipeIdx);
+        if (st.mode === "table") {
+          html += SqlUI.table({
+            title: "第 1 道闸: WHERE score >= 70 (分组前逐行过滤)", tag: st.tag,
+            cols: [{ key: "name", label: "name" }, { key: "dept", label: "dept" }, { key: "score", label: "score", cls: "col-hl" }],
+            rows: st.rows
+          });
+        } else {
+          html += '<div class="sql-buckets">' + st.buckets.map(function (b) {
+            return '<div class="sql-bucket ' + (b.pass ? "bucket-pass" : "bucket-drop") + '">' +
+              '<div class="sql-bucket-head"><span>' + esc(b.dept) + '</span><span>' + (b.pass ? "✓ 保留" : "✕ 淘汰") + '</span></div>' +
+              '<div class="sql-bucket-foot">' + esc(b.info) + '</div>' +
+            '</div>';
+          }).join("") + '</div>';
+        }
+        html += SqlUI.cli(st.cmd, st.cli);
+        html += '</div>';
+        pl.elCanvas.innerHTML = html;
+      }
     });
-    player.setSteps(build2PC("ok"), false);
+
+    function buildSteps() {
+      return [
+        {
+          line: 3, skelLine: 1,
+          title: "1. WHERE score >= 70：先把不及格的「单行」剔除",
+          detail: "赵雷(前端 54 分) 连进分组桶的资格都没有，直接被 WHERE 拦截！前端组只剩李敏 1 人。",
+          vars: { stage: "WHERE (行级)", dropped: "赵雷(54)" },
+          state: {
+            pipeIdx: 1, mode: "table", tag: "淘汰 1 行",
+            rows: BASE_STUDENTS.map(function (s) {
+              var ok = s.score >= 70;
+              return { cls: ok ? "row-match" : "row-drop", cells: s, badge: { col: "score", kind: ok ? "ok" : "no", text: ok ? "进桶" : "剔除" } };
+            }),
+            cmd: "WHERE score >= 70   -- 第 1 道闸：只看单行分数",
+            cli: [{ kind: "dim", text: "剩 5 行进入 GROUP BY dept" }]
+          }
+        },
+        {
+          line: 4, skelLine: 2,
+          title: "2. GROUP BY dept：剩下的 5 行分成 3 个桶",
+          detail: "后端 2 人(avg=90.0)、算法 2 人(avg=89.5)、前端仅剩 1 人(avg=76.0)。",
+          vars: { buckets: 3, fe_cnt: 1 },
+          state: {
+            pipeIdx: 2, mode: "buckets",
+            buckets: [
+              { dept: "后端", pass: true, info: "张伟(88), 张琳(92) → cnt=2, avg=90.0" },
+              { dept: "算法", pass: true, info: "王浩(95), 陈雪(84) → cnt=2, avg=89.5" },
+              { dept: "前端", pass: true, info: "仅李敏(76) → cnt=1, avg=76.0" }
+            ],
+            cmd: "GROUP BY dept",
+            cli: [{ kind: "dim", text: "分组完成，此时才真正拥有 COUNT(*) 和 AVG(score)！" }]
+          }
+        },
+        {
+          line: 6, skelLine: 3,
+          title: "3. HAVING COUNT(*)>=2 AND AVG(score)>=85 过滤整桶",
+          detail: "「前端」组既不够 2 人平均分也不足 85，整个桶被 HAVING 淘汰，最终只输出后端、算法 2 行！",
+          vars: { stage: "HAVING (组级)", finalRows: 2 },
+          telemetry: { alert: false, text: "✓ 记住铁律：WHERE 过滤行，HAVING 过滤分组桶！" },
+          state: {
+            pipeIdx: 3, mode: "buckets",
+            buckets: [
+              { dept: "后端", pass: true, info: "cnt=2 (≥2) & avg=90.0 (≥85) → 通过!" },
+              { dept: "算法", pass: true, info: "cnt=2 (≥2) & avg=89.5 (≥85) → 通过!" },
+              { dept: "前端", pass: false, info: "cnt=1 (<2) & avg=76.0 (<85) → 整组剔除" }
+            ],
+            cmd: "HAVING COUNT(*) >= 2 AND AVG(score) >= 85;",
+            cli: [{ kind: "ok", text: "2 rows in set (后端, 算法)" }]
+          }
+        }
+      ];
+    }
+
+    player.setSteps(buildSteps());
+    return player;
+  };
+
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 4-1: INNER JOIN vs LEFT JOIN 拼接动画 (multi-join/inner-left)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["multi-join/inner-left"] = function (mount, sublab) {
+    var S_ROWS = [
+      { id: 1, name: "张伟", dept_id: 10 },
+      { id: 2, name: "李敏", dept_id: 20 },
+      { id: 3, name: "周新", dept_id: null }
+    ];
+    var D_ROWS = [
+      { id: 10, dept_name: "后端研发" },
+      { id: 20, dept_name: "前端架构" },
+      { id: 30, dept_name: "运维安全" }
+    ];
+
+    var player = new DSL.Player({
+      sublab: sublab,
+      mount: mount,
+      setupToolbar: function (bar, pl) {
+        bar.appendChild(SqlUI.btn("LEFT JOIN (保留未分配)", "run", function () { pl.setSteps(buildSteps("LEFT"), true); }));
+        bar.appendChild(SqlUI.btn("INNER JOIN (只留配对)", "", function () { pl.setSteps(buildSteps("INNER"), true); }));
+      },
+      renderCanvas: function (st, step, pl) {
+        var html = '<div class="sql-stage">';
+        if (st.showSources) {
+          html += '<div class="sql-tables-row">' +
+            SqlUI.table({
+              title: "左表 students s", tag: "3 行",
+              cols: [{ key: "id", label: "id" }, { key: "name", label: "name" }, { key: "dept_id", label: "dept_id", cls: "col-hl" }],
+              rows: S_ROWS.map(function (r) { return { cls: r.dept_id === st.hlKey ? "row-match" : "", cells: r }; })
+            }) +
+            SqlUI.table({
+              title: "右表 departments d", tag: "3 行",
+              cols: [{ key: "id", label: "id", cls: "col-hl" }, { key: "dept_name", label: "dept_name" }],
+              rows: D_ROWS.map(function (r) { return { cls: r.id === st.hlKey ? "row-match" : "", cells: r }; })
+            }) +
+          '</div>';
+        }
+        html += SqlUI.table({
+          title: st.joinType + " JOIN 拼接结果", tag: st.resultTag, tagKind: "ok", wrapClass: "is-result",
+          cols: [{ key: "id", label: "s.id" }, { key: "name", label: "s.name" }, { key: "dept_id", label: "s.dept_id" }, { key: "dept_name", label: "d.dept_name" }],
+          rows: st.resultRows
+        });
+        html += SqlUI.cli(st.cmd, st.cli);
+        html += '</div>';
+        pl.elCanvas.innerHTML = html;
+      }
+    });
+
+    function buildSteps(kind) {
+      var isLeft = kind === "LEFT";
+      return [
+        {
+          line: 2, skelLine: 1,
+          title: "1. 准备左表 students 与右表 departments",
+          detail: "注意周新(id=3) 的 dept_id 是 NULL，而部门 30「运维安全」目前没有学生。",
+          vars: { join: kind + " JOIN", on: "s.dept_id = d.id" },
+          state: { showSources: true, joinType: kind, hlKey: 10, resultTag: "配对中...", resultRows: [], cmd: "FROM students s " + kind + " JOIN departments d ON s.dept_id = d.id", cli: [{ kind: "dim", text: "正在按 s.dept_id = d.id 逐行对齐两张表..." }] }
+        },
+        {
+          line: 4, skelLine: 2,
+          title: "2. 配对成功: 张伟(10)→后端研发, 李敏(20)→前端架构",
+          detail: "dept_id=10 和 20 在右表中都有精确匹配，直接横向拼成完整一行。",
+          vars: { matched: 2 },
+          state: {
+            showSources: true, joinType: kind, hlKey: 20, resultTag: "已配对 2 行",
+            resultRows: [
+              { cls: "row-match", cells: { id: 1, name: "张伟", dept_id: 10, dept_name: "后端研发" } },
+              { cls: "row-match", cells: { id: 2, name: "李敏", dept_id: 20, dept_name: "前端架构" } }
+            ],
+            cmd: "ON s.dept_id = d.id",
+            cli: [{ kind: "ok", text: "✓ 前 2 位学生成功匹配到对应部门名称" }]
+          }
+        },
+        {
+          line: 5, skelLine: 3,
+          title: isLeft ? "3. LEFT JOIN：周新无匹配，保留左表行并补 NULL！" : "3. INNER JOIN：周新无匹配，直接整行丢弃！",
+          detail: isLeft
+            ? "这就是 LEFT JOIN 的核心价值：左表 students 永远完整保留，右表找不到的列填 NULL。"
+            : "INNER JOIN 只返回左右两表都能配对成功的交集行，未分配部门的周新不会出现。",
+          vars: { join: kind, rows: isLeft ? 3 : 2 },
+          telemetry: { alert: false, text: isLeft ? "✓ LEFT JOIN 保留左表全部 3 行，周新的 dept_name 自动补 NULL！" : "✓ INNER JOIN 仅保留成功配对的 2 行！" },
+          state: {
+            showSources: false, joinType: kind, resultTag: (isLeft ? "3" : "2") + " rows in set",
+            resultRows: [
+              { cls: "row-match", cells: { id: 1, name: "张伟", dept_id: 10, dept_name: "后端研发" } },
+              { cls: "row-match", cells: { id: 2, name: "李敏", dept_id: 20, dept_name: "前端架构" } }
+            ].concat(isLeft
+              ? [{ cls: "row-new", cells: { id: 3, name: "周新", dept_id: null, dept_name: null }, badge: { col: "dept_name", kind: "lock", text: "补 NULL" } }]
+              : [{ cls: "row-drop", cells: { id: 3, name: "周新", dept_id: null, dept_name: "(丢弃)" }, badge: { col: "dept_name", kind: "no", text: "未匹配" } }]
+            ),
+            cmd: "SELECT s.id, s.name, d.dept_name FROM students s " + kind + " JOIN departments d ON s.dept_id = d.id;",
+            cli: [{ kind: "ok", text: (isLeft ? "3" : "2") + " rows in set (0.00 sec)" }]
+          }
+        }
+      ];
+    }
+
+    player.setSteps(buildSteps("LEFT"));
+    return player;
+  };
+
+  /* ═══════════════════════════════════════════════════════════════
+     LAB 4-2: 子查询与 WITH CTE 公共表表达式 (multi-join/subquery-cte)
+     ═══════════════════════════════════════════════════════════════ */
+  DSL.LABS["multi-join/subquery-cte"] = function (mount, sublab) {
+    var player = new DSL.Player({
+      sublab: sublab,
+      mount: mount,
+      setupToolbar: function (bar, pl) {
+        bar.appendChild(SqlUI.btn("▶ 拆解 CTE 两步查询", "run", function () { pl.setSteps(buildSteps(), true); }));
+      },
+      renderCanvas: function (st, step, pl) {
+        var html = '<div class="sql-stage">';
+        html += '<div class="sql-tables-row">';
+        html += SqlUI.table({
+          title: "临时表 CTE: dept_avg", tag: "WITH 结果", tagKind: "ok",
+          cols: [{ key: "dept", label: "dept" }, { key: "avg_s", label: "avg_s", cls: "col-idx" }],
+          rows: st.cteRows
+        });
+        if (st.mainRows) {
+          html += SqlUI.table({
+            title: "主查询: 高于本部门平均分", tag: st.tag, tagKind: "ok", wrapClass: "is-result",
+            cols: [{ key: "name", label: "name" }, { key: "dept", label: "dept" }, { key: "score", label: "score" }, { key: "avg_s", label: "部门均分" }],
+            rows: st.mainRows
+          });
+        }
+        html += '</div>';
+        html += SqlUI.cli(st.cmd, st.cli);
+        html += '</div>';
+        pl.elCanvas.innerHTML = html;
+      }
+    });
+
+    function buildSteps() {
+      var cte = [
+        { cls: "row-match", cells: { dept: "后端", avg_s: "90.0" } },
+        { cls: "row-match", cells: { dept: "算法", avg_s: "89.5" } },
+        { cls: "row-match", cells: { dept: "前端", avg_s: "65.0" } }
+      ];
+      return [
+        {
+          line: 2, skelLine: 1,
+          title: "1. 先执行 WITH dept_avg 生成命名临时结果表",
+          detail: "把各部门平均分提前算好并命名为 dept_avg（后端 90.0 / 算法 89.5 / 前端 65.0）。",
+          vars: { step: "Build CTE", cteRows: 3 },
+          state: { cteRows: cte, cmd: "WITH dept_avg AS (SELECT dept, ROUND(AVG(score),1) avg_s FROM students GROUP BY dept)", cli: [{ kind: "ok", text: "✓ 临时表 dept_avg 已就绪 (仅当前 SQL 期间有效)" }] }
+        },
+        {
+          line: 8, skelLine: 2,
+          title: "2. 主查询 JOIN dept_avg 并筛选 score > d.avg_s",
+          detail: "每个学生跟自己所在部门的均分对比：张琳(92>90)、王浩(95>89.5)、李敏(76>65) 脱颖而出！",
+          vars: { matched: 3 },
+          telemetry: { alert: false, text: "✓ CTE 让复杂两步查询像搭积木一样清晰易读！" },
+          state: {
+            cteRows: cte, tag: "3 rows in set",
+            mainRows: [
+              { cls: "row-drop", cells: { name: "张伟", dept: "后端", score: 88, avg_s: "90.0" } },
+              { cls: "row-match", cells: { name: "张琳", dept: "后端", score: 92, avg_s: "90.0" }, badge: { col: "score", kind: "ok", text: "超均分" } },
+              { cls: "row-match", cells: { name: "王浩", dept: "算法", score: 95, avg_s: "89.5" }, badge: { col: "score", kind: "ok", text: "超均分" } },
+              { cls: "row-drop", cells: { name: "陈雪", dept: "算法", score: 84, avg_s: "89.5" } },
+              { cls: "row-match", cells: { name: "李敏", dept: "前端", score: 76, avg_s: "65.0" }, badge: { col: "score", kind: "ok", text: "超均分" } }
+            ],
+            cmd: "SELECT s.name, s.dept, s.score, d.avg_s FROM students s JOIN dept_avg d ON s.dept=d.dept WHERE s.score > d.avg_s;",
+            cli: [{ kind: "ok", text: "3 rows in set (张琳, 王浩, 李敏)" }]
+          }
+        }
+      ];
+    }
+
+    player.setSteps(buildSteps());
     return player;
   };
 })(window);

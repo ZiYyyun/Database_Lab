@@ -171,7 +171,7 @@
     state.sublabId = sl.id;
     var routeKey = ch.id + "/" + sl.id;
 
-    document.title = ch.title + " · " + sl.title + " · 数据库实验室";
+    document.title = ch.title + " · " + sl.title + " · MySQL 实验室";
     renderRoadmap();
 
     var main = document.getElementById("lab-main");
@@ -194,7 +194,7 @@
       '<div class="stage-enter">' +
         '<section class="chapter-hero-banner">' +
           '<div class="hero-copy">' +
-            '<div class="hero-ch-no">第 ' + esc(ch.num) + " 章 · INNODB &amp; SQL LAB</div>" +
+            '<div class="hero-ch-no">第 ' + esc(ch.num) + " 章 · MYSQL 8.0 SQL LAB</div>" +
             '<h1 class="hero-ch-title">' + esc(ch.title) + "</h1>" +
             '<p class="hero-ch-motto">' + esc(ch.motto) + "</p>" +
           "</div>" +
@@ -302,7 +302,7 @@
       input.value = "";
       updateResults("");
       setTimeout(function () { input.focus(); }, 10);
-      DSL.emit("topAction", { tag: "⌨ 快速检索", mood: "think", html: "输入 <code>B+树</code>、<code>MVCC</code>、<code>临键锁</code> 或 <code>WAL</code> 回车秒跳~" });
+      DSL.emit("topAction", { tag: "⌨ 快速检索", mood: "think", html: "输入 <code>WHERE</code>、<code>GROUP BY</code>、<code>JOIN</code> 或 <code>ROLLBACK</code> 回车秒跳~" });
     }
     function closeModal() { modal.hidden = true; }
     function updateResults(query) {
@@ -354,7 +354,7 @@
   }
 
   function resolveHash() {
-    var raw = (global.location.hash || "").replace(/^#/, "").trim() || "sql-exec/pipeline";
+    var raw = (global.location.hash || "").replace(/^#/, "").trim() || "select-basic/where-filter";
     var parts = raw.split("/");
     var ch = DSL.CHAPTERS.find(function (c) { return c.id === parts[0]; }) || DSL.CHAPTERS[0];
     var sl = ch.sublabs.find(function (s) { return s.id === parts[1]; }) || ch.sublabs[0];
